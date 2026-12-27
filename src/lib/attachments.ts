@@ -1,4 +1,4 @@
-import { MAX_FILE_BYTES, MAX_FILES, type AttachmentPayload } from "./types";
+import { MAX_FILE_BYTES, MAX_FILES, type AttachmentPayload } from "./types.ts";
 
 const TEXT_EXT = new Set([
   "txt",

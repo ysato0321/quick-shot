@@ -205,6 +205,22 @@ try {
     assert.equal(await cards.count(), 2);
   });
 
+  await step("ファイルをドロップすると添付できる", async () => {
+    const dataTransfer = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["DROP-ATTACHMENT-MARKER"], "dropped.txt", { type: "text/plain" }));
+      return transfer;
+    });
+    await page.locator(".composer").dispatchEvent("dragenter", { dataTransfer });
+    await page.locator(".composer.dragging").waitFor();
+    await page.locator(".composer").dispatchEvent("drop", { dataTransfer });
+    await page.locator(".chips").getByText("dropped.txt").waitFor();
+    assert.equal(await page.locator(".composer.dragging").count(), 0);
+    await button(/^送信/).click();
+    await cards.getByText("DROP-ATTACHMENT-MARKER").waitFor();
+    assert.equal(await page.locator(".chips").count(), 0);
+  });
+
   await step("API が落ちているとエラーになり、復旧後に再試行できる", async () => {
     await stop(mock);
     await prompt.fill("RETRY-MARKER");

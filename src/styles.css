@@ -283,6 +283,11 @@ button:disabled {
   padding: 16px;
 }
 
+.composer.dragging .composer-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 .composer,
 .results,
 .settings-page,
