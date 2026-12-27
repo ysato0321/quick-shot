@@ -8,6 +8,14 @@
 
 ローカル確認用のモックは `scripts/mock-openai.mjs` です。`/v1/models` と `/v1/chat/completions` を返します。
 
+## CSP
+
+配布ビルドの webview には、`src-tauri/tauri.conf.json` の `app.security.csp` が付きます。スクリプト、スタイル、フォント、画像はアプリ自身のオリジンだけです。画像だけ `data:` を許します。`connect-src` は `'self'` と Tauri の IPC（`ipc:` と `http://ipc.localhost`）だけです。モデル一覧、チャット、MCP、更新の HTTP は Rust 側が出すので、API や GitHub のホストは `connect-src` に書きません。
+
+`tauri dev` では `devCsp` が使われます。Vite の React Refresh 用インラインスクリプト、開発中のインラインスタイル、`localhost:5173` と HMR の WebSocket（ポート 5173 と、`TAURI_DEV_HOST` があるときの 1421）を許します。`TAURI_DEV_HOST` に LAN のホスト名を使うときは、そのオリジンを手元の `devCsp` に足してください。本番の `csp` は広げません。
+
+`npm test` は CSP の内容を確認します。`npm run build` のあと `npm run check:dist` は、配布用フロントがインライン script や外部 URL を持たないことを確認します。配布した Windows / macOS の webview で、IPC の CSP 違反が出ないことは、この Linux チェックの範囲外です。
+
 ## 配色
 
 画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
