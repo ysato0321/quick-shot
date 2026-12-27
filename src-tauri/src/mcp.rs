@@ -1,0 +1,371 @@
+use crate::settings::McpServer;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::time::timeout;
+
+const MCP_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone)]
+pub struct McpTool {
+    pub server_id: String,
+    pub server_name: String,
+    pub name: String,
+    pub openai_name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+pub enum McpClient {
+    Stdio(StdioClient),
+    Http(HttpClient),
+}
+
+pub struct StdioClient {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next_id: i64,
+}
+
+pub struct HttpClient {
+    url: String,
+    session_id: Option<String>,
+    next_id: i64,
+    http: reqwest::Client,
+}
+
+impl McpClient {
+    pub async fn connect(server: &McpServer) -> Result<Self, String> {
+        match server.transport.as_str() {
+            "http" => {
+                if server.url.trim().is_empty() {
+                    return Err(format!("MCP「{}」の URL が空です", server.name));
+                }
+                let mut client = Self::Http(HttpClient {
+                    url: server.url.trim().to_string(),
+                    session_id: None,
+                    next_id: 1,
+                    http: reqwest::Client::builder()
+                        .timeout(MCP_TIMEOUT)
+                        .build()
+                        .map_err(|e| e.to_string())?,
+                });
+                client.initialize().await?;
+                Ok(client)
+            }
+            _ => {
+                if server.command.trim().is_empty() {
+                    return Err(format!("MCP「{}」のコマンドが空です", server.name));
+                }
+                let mut cmd = Command::new(server.command.trim());
+                cmd.args(server.args.iter().filter(|a| !a.is_empty()))
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true);
+                for (k, v) in parse_env(&server.env) {
+                    cmd.env(k, v);
+                }
+                let mut child = cmd
+                    .spawn()
+                    .map_err(|e| format!("MCP「{}」を起動できません: {e}", server.name))?;
+                let stdin = child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| format!("MCP「{}」の stdin を開けません", server.name))?;
+                let stdout = child
+                    .stdout
+                    .take()
+                    .ok_or_else(|| format!("MCP「{}」の stdout を開けません", server.name))?;
+                let mut client = Self::Stdio(StdioClient {
+                    child,
+                    stdin,
+                    stdout: BufReader::new(stdout),
+                    next_id: 1,
+                });
+                client.initialize().await?;
+                Ok(client)
+            }
+        }
+    }
+
+    async fn initialize(&mut self) -> Result<(), String> {
+        self.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "quick-shot", "version": "0.1.0" }
+            }),
+        )
+        .await?;
+        self.notify("notifications/initialized", json!({})).await?;
+        Ok(())
+    }
+
+    pub async fn list_tools(&mut self) -> Result<Vec<Value>, String> {
+        let result = self.request("tools/list", json!({})).await?;
+        Ok(result
+            .get("tools")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Result<String, String> {
+        let result = self
+            .request(
+                "tools/call",
+                json!({
+                    "name": name,
+                    "arguments": arguments
+                }),
+            )
+            .await?;
+        Ok(stringify_tool_result(&result))
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        match self {
+            Self::Stdio(client) => client.request(method, params).await,
+            Self::Http(client) => client.request(method, params).await,
+        }
+    }
+
+    async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
+        match self {
+            Self::Stdio(client) => client.notify(method, params).await,
+            Self::Http(client) => client.notify(method, params).await,
+        }
+    }
+}
+
+impl Drop for StdioClient {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+    }
+}
+
+impl StdioClient {
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        });
+        self.write_line(&msg).await?;
+        timeout(MCP_TIMEOUT, self.read_response(id))
+            .await
+            .map_err(|_| format!("MCP 要求 {method} がタイムアウトしました"))?
+    }
+
+    async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
+        let msg = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params
+        });
+        self.write_line(&msg).await
+    }
+
+    async fn write_line(&mut self, value: &Value) -> Result<(), String> {
+        let mut line = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| format!("MCP へ書き込めません: {e}"))?;
+        self.stdin
+            .flush()
+            .await
+            .map_err(|e| format!("MCP へ書き込めません: {e}"))
+    }
+
+    async fn read_response(&mut self, id: i64) -> Result<Value, String> {
+        loop {
+            let mut line = String::new();
+            let n = self
+                .stdout
+                .read_line(&mut line)
+                .await
+                .map_err(|e| format!("MCP から読めません: {e}"))?;
+            if n == 0 {
+                return Err("MCP プロセスが終了しました".into());
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let value: Value = match serde_json::from_str(trimmed) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            if value.get("id").and_then(|v| v.as_i64()) == Some(id) {
+                if let Some(err) = value.get("error") {
+                    return Err(format!("MCP エラー: {err}"));
+                }
+                return Ok(value.get("result").cloned().unwrap_or(Value::Null));
+            }
+        }
+    }
+}
+
+impl HttpClient {
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        });
+        let value = self.post(body).await?;
+        if let Some(err) = value.get("error") {
+            return Err(format!("MCP エラー: {err}"));
+        }
+        Ok(value.get("result").cloned().unwrap_or(value))
+    }
+
+    async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params
+        });
+        let _ = self.post(body).await?;
+        Ok(())
+    }
+
+    async fn post(&mut self, body: Value) -> Result<Value, String> {
+        let mut req = self
+            .http
+            .post(&self.url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .json(&body);
+        if let Some(session) = &self.session_id {
+            req = req.header("Mcp-Session-Id", session);
+        }
+        let response = req
+            .send()
+            .await
+            .map_err(|e| format!("MCP HTTP に接続できません: {e}"))?;
+        if let Some(session) = response.headers().get("mcp-session-id") {
+            if let Ok(value) = session.to_str() {
+                self.session_id = Some(value.to_string());
+            }
+        }
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|e| format!("MCP HTTP の応答を読めません: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("MCP HTTP {status}: {text}"));
+        }
+        parse_http_body(&text)
+    }
+}
+
+fn parse_http_body(text: &str) -> Result<Value, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Null);
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        return Ok(value);
+    }
+    for line in trimmed.lines() {
+        let line = line.trim();
+        if let Some(data) = line.strip_prefix("data:") {
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            if let Ok(value) = serde_json::from_str::<Value>(data) {
+                return Ok(value);
+            }
+        }
+    }
+    Err(format!("MCP HTTP の応答を解釈できません: {trimmed}"))
+}
+
+fn stringify_tool_result(result: &Value) -> String {
+    if let Some(content) = result.get("content").and_then(|v| v.as_array()) {
+        let parts: Vec<String> = content
+            .iter()
+            .map(|item| {
+                if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
+                    text.to_string()
+                } else {
+                    item.to_string()
+                }
+            })
+            .collect();
+        if !parts.is_empty() {
+            return parts.join("\n");
+        }
+    }
+    result.to_string()
+}
+
+fn parse_env(raw: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    map
+}
+
+pub fn openai_tool_name(server_id: &str, tool_name: &str) -> String {
+    let safe_server: String = server_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(12)
+        .collect();
+    let safe_tool: String = tool_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut name = format!("{safe_server}__{safe_tool}");
+    if name.len() > 64 {
+        name.truncate(64);
+    }
+    name
+}
+
+pub fn tools_to_openai(tools: &[McpTool]) -> Vec<Value> {
+    tools
+        .iter()
+        .map(|tool| {
+            json!({
+                "type": "function",
+                "function": {
+                    "name": tool.openai_name,
+                    "description": format!("[{}] {}", tool.server_name, tool.description),
+                    "parameters": tool.parameters
+                }
+            })
+        })
+        .collect()
+}
