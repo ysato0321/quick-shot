@@ -30,6 +30,10 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
 
+## ビルド番号
+
+macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。`npm run build` のたびに `scripts/bump-bundle-version.mjs` がこの値を 1 増やします。増えた値はそのままコミットします。
+
 ## リリース用の self-hosted ランナー
 
 タグ push と Release ワークフローの手動実行では、インストーラーを次のラベルの self-hosted ランナーでビルドします。GitHub Actions のランナー一覧をこの変更時には取得できなかったので、既定のラベルを使っています。

@@ -9,7 +9,7 @@ quick-shot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスク�
 - 利用者と開発参加者向け: `README.md`
 - 開発メモ: `docs/devnote.md`
 
-配布物のビルドはこのリポジトリの CI では行わない。フロントエンドの型チェックと Vite ビルドまでが `npm run build` の範囲。
+配布物のビルドはこのリポジトリの CI では行わない。ビルド番号の更新と、フロントエンドの型チェックと Vite ビルドまでが `npm run build` の範囲。
 
 ## 毎回の指示の流れ
 
@@ -32,7 +32,7 @@ Node.js 20.19 以降（20.x）または 22.12 以降が必要。CI は Node.js 2
 ```sh
 npm ci              # 依存を lockfile どおり入れる（手元では npm install でも可）
 npm test            # src/lib/*.test.ts の Node テスト
-npm run build       # tsc --noEmit + vite build
+npm run build       # bundleVersion +1 + tsc --noEmit + vite build
 ```
 
 GitHub Actions の `.github/workflows/ci.yml` が、プルリクエストと `main` への push で `npm ci`、`npm test`、`npm run build`、`npm run check:dist`、`src-tauri` の `cargo fmt --check` / `cargo clippy` / `cargo test`、`./scripts/verify-mcp-tool-dispatch.sh`、`cargo audit` を実行する。エージェントはローカルでも同じ順で回し、CI が赤のまま PR を放置しない。
@@ -64,6 +64,14 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - `src-tauri/tauri.conf.json` の `version`
 
 バージョンを上げる指示があったら、3か所を揃えてからビルドし、作業ブランチにコミットして PR を開く。バージョンアップのみの変更でも同様に3か所を揃える。指示がない限りバージョンは上げない。
+
+## CFBundleVersion（ビルド番号）
+
+`CFBundleVersion` は Apple の慣習通り整数の連番で管理する（`CFBundleShortVersionString` に対応する semver の `version` とは独立）。初版は `1`。
+
+- `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に文字列で置く（例: `"1"`）。
+- `npm run build` の先頭で `scripts/bump-bundle-version.mjs` が自動で +1 する。手で数える必要はない。
+- `bundleVersion` を書き換えたら、そのままコミットする（次回の `npm run build` で +1 され、常に直前のビルドより 1 増える）。
 
 ## リリース
 
