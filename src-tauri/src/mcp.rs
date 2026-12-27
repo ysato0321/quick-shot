@@ -20,7 +20,7 @@ pub struct McpTool {
 }
 
 pub enum McpClient {
-    Stdio(StdioClient),
+    Stdio(Box<StdioClient>),
     Http(HttpClient),
 }
 
@@ -81,12 +81,12 @@ impl McpClient {
                     .stdout
                     .take()
                     .ok_or_else(|| format!("MCP「{}」の stdout を開けません", server.name))?;
-                let mut client = Self::Stdio(StdioClient {
+                let mut client = Self::Stdio(Box::new(StdioClient {
                     child,
                     stdin,
                     stdout: BufReader::new(stdout),
                     next_id: 1,
-                });
+                }));
                 client.initialize().await?;
                 Ok(client)
             }

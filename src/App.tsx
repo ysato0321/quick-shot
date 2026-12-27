@@ -5,6 +5,13 @@ import { filesToAttachments } from "./lib/attachments";
 import { isTauri, loadSettings, runShot, saveSettings } from "./lib/backend";
 import { parseSkillMarkdown } from "./lib/skill";
 import {
+  canCheckForUpdates,
+  checkForAppUpdate,
+  formatDownloadProgress,
+  installAppUpdate,
+  type AppUpdate,
+} from "./lib/updater";
+import {
   defaultSettings,
   MAX_FILES,
   newId,
@@ -29,8 +36,14 @@ export default function App() {
   const [tab, setTab] = useState<SettingsTab>("skills");
   const [draft, setDraft] = useState<Settings>(defaultSettings());
   const [skillPaste, setSkillPaste] = useState("");
+  const [appVersion, setAppVersion] = useState("");
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
+  const [updateBannerOpen, setUpdateBannerOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState("");
+  const [updateBusy, setUpdateBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const availableUpdateRef = useRef<AppUpdate | null>(null);
 
   useEffect(() => {
     void loadSettings()
@@ -48,6 +61,81 @@ export default function App() {
     document.documentElement.dataset.theme = settings.darkMode ? "dark" : "light";
     document.documentElement.style.setProperty("--font-size", `${settings.fontSize}px`);
   }, [settings.darkMode, settings.fontSize]);
+
+  useEffect(() => {
+    availableUpdateRef.current = availableUpdate;
+  }, [availableUpdate]);
+
+  useEffect(() => {
+    if (!canCheckForUpdates()) return;
+    void import("@tauri-apps/api/app")
+      .then(({ getVersion }) => getVersion())
+      .then(setAppVersion)
+      .catch(() => setAppVersion(""));
+    void checkForAppUpdate()
+      .then((update) => {
+        if (!update) return;
+        setAvailableUpdate(update);
+        setUpdateBannerOpen(true);
+        setUpdateStatus(`新しいバージョン ${update.version} があります`);
+      })
+      .catch(() => {
+        // Startup checks stay quiet so a missing release does not block the app.
+      });
+  }, []);
+
+  async function checkUpdates(manual: boolean) {
+    if (!canCheckForUpdates()) {
+      setUpdateStatus("ブラウザプレビューでは更新できません");
+      return;
+    }
+    setUpdateBusy(true);
+    setUpdateStatus("更新を確認しています…");
+    try {
+      const update = await checkForAppUpdate();
+      const previous = availableUpdateRef.current;
+      if (previous && previous !== update) {
+        await previous.close();
+      }
+      setAvailableUpdate(update);
+      if (update) {
+        setUpdateBannerOpen(true);
+        setUpdateStatus(`新しいバージョン ${update.version} があります`);
+      } else {
+        setUpdateBannerOpen(false);
+        setUpdateStatus(manual ? "最新版です" : "");
+      }
+    } catch (err: unknown) {
+      setUpdateStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUpdateBusy(false);
+    }
+  }
+
+  async function installUpdate() {
+    if (!availableUpdate) return;
+    setUpdateBusy(true);
+    setUpdateStatus("更新をダウンロードしています…");
+    let downloaded = 0;
+    let total: number | undefined;
+    try {
+      await installAppUpdate(availableUpdate, (event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength;
+          downloaded = 0;
+          setUpdateStatus(`更新をダウンロードしています… ${formatDownloadProgress(downloaded, total)}`);
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          setUpdateStatus(`更新をダウンロードしています… ${formatDownloadProgress(downloaded, total)}`);
+        } else {
+          setUpdateStatus("更新をインストールしています…");
+        }
+      });
+    } catch (err: unknown) {
+      setUpdateStatus(err instanceof Error ? err.message : String(err));
+      setUpdateBusy(false);
+    }
+  }
 
   const selectedSkill = useMemo(
     () => settings.skills.find((skill) => skill.id === selectedSkillId) ?? settings.skills[0],
@@ -278,6 +366,25 @@ export default function App() {
       <main className="stage">
         {!isTauri() && (
           <div className="banner">ブラウザプレビューです。MCP の自動実行はデスクトップ版で動きます。</div>
+        )}
+        {updateBannerOpen && availableUpdate && (
+          <div className="banner update-banner">
+            <div>
+              <strong>アップデートがあります</strong>
+              <p>
+                {availableUpdate.currentVersion} から {availableUpdate.version} に更新できます。
+              </p>
+              {updateStatus && <p>{updateStatus}</p>}
+            </div>
+            <div className="composer-actions">
+              <button type="button" className="ghost" onClick={() => setUpdateBannerOpen(false)} disabled={updateBusy}>
+                あとで
+              </button>
+              <button type="button" className="primary" onClick={() => void installUpdate()} disabled={updateBusy}>
+                今すぐ更新
+              </button>
+            </div>
+          </div>
         )}
         <section
           className="composer"
@@ -642,6 +749,34 @@ export default function App() {
                     onChange={(event) => setDraft({ ...draft, fontSize: Number(event.target.value) })}
                   />
                 </label>
+                <div className="update-settings">
+                  <p className="hint">
+                    {canCheckForUpdates()
+                      ? `現在のバージョン ${appVersion || "確認中"}`
+                      : "自動更新はデスクトップ版でのみ使えます"}
+                  </p>
+                  {updateStatus && <p className="hint">{updateStatus}</p>}
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => void checkUpdates(true)}
+                      disabled={updateBusy || !canCheckForUpdates()}
+                    >
+                      更新を確認
+                    </button>
+                    {availableUpdate && (
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => void installUpdate()}
+                        disabled={updateBusy}
+                      >
+                        {availableUpdate.version} に更新
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
 

@@ -90,6 +90,41 @@ jobs:
           console.log(`Publishing ${tag} from app version ${packageVersion}.`);
           EOF
 
+      - name: Require updater public key and signing secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require("fs");
+          const config = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+          const pubkey = config?.plugins?.updater?.pubkey;
+          if (typeof pubkey !== "string" || pubkey.trim() === "") {
+            console.error("src-tauri/tauri.conf.json is missing plugins.updater.pubkey.");
+            process.exit(1);
+          }
+          if (!config?.bundle?.createUpdaterArtifacts) {
+            console.error("src-tauri/tauri.conf.json must set bundle.createUpdaterArtifacts so updater signatures are produced.");
+            process.exit(1);
+          }
+          console.log("Updater public key is present.");
+          EOF
+          missing=0
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            echo "::error::Missing GitHub Actions secret TAURI_SIGNING_PRIVATE_KEY. Add the Tauri updater private key under Settings → Secrets and variables → Actions."
+            missing=1
+          fi
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" ]; then
+            echo "::error::Missing GitHub Actions secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Add the updater private key password. Use a non-empty password when generating the key."
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            echo "Release signing cannot continue until both TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are set."
+            exit 1
+          fi
+          echo "Updater signing secrets are present."
+
   publish:
     name: Build ${{ matrix.name }}
     needs: prepare
@@ -102,12 +137,15 @@ jobs:
           - name: Windows
             platform: windows-latest
             args: ""
+            rustTarget: ""
           - name: macOS Apple Silicon
             platform: macos-latest
             args: "--target aarch64-apple-darwin"
+            rustTarget: "aarch64-apple-darwin"
           - name: macOS Intel
             platform: macos-latest
             args: "--target x86_64-apple-darwin"
+            rustTarget: "x86_64-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Check out release tag
@@ -139,16 +177,73 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
 
+      - name: Require updater signing secrets
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            echo "::error::Missing GitHub Actions secret TAURI_SIGNING_PRIVATE_KEY. Add the Tauri updater private key under Settings → Secrets and variables → Actions."
+            missing=1
+          fi
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" ]; then
+            echo "::error::Missing GitHub Actions secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Add the updater private key password. Use a non-empty password when generating the key."
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            echo "Release signing cannot continue until both TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are set."
+            exit 1
+          fi
+
       - name: Build and publish installers
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: quick-shot ${{ needs.prepare.outputs.tag }}
-          releaseBody: Windows and macOS installers for this version.
+          releaseBody: Windows and macOS installers for this version. Installed apps update from this GitHub Release.
           releaseDraft: false
           prerelease: false
-          uploadUpdaterJson: false
-          uploadUpdaterSignatures: false
+          uploadUpdaterJson: true
+          uploadUpdaterSignatures: true
+          updaterJsonPreferNsis: true
+          retryAttempts: 3
           args: ${{ matrix.args }}
+
+      - name: Verify signed updater artifacts
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rustTarget }}
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            root="src-tauri/target/${RUST_TARGET}/release/bundle/macos"
+            echo "Looking for updater artifacts under ${root}"
+            ls -la "${root}" || true
+            shopt -s nullglob
+            tars=( "${root}"/*.app.tar.gz )
+            sigs=( "${root}"/*.app.tar.gz.sig )
+            if [ ! -e "${tars[0]:-}" ] || [ ! -e "${sigs[0]:-}" ]; then
+              echo "::error::Missing macOS updater bundle or signature (*.app.tar.gz / *.app.tar.gz.sig)."
+              exit 1
+            fi
+            echo "OK: $(basename "${tars[0]}") + $(basename "${sigs[0]}")"
+          else
+            root="src-tauri/target/release/bundle/nsis"
+            echo "Looking for updater artifacts under ${root}"
+            ls -la "${root}" || true
+            shopt -s nullglob
+            setups=( "${root}"/*-setup.exe )
+            sigs=( "${root}"/*-setup.exe.sig )
+            if [ ! -e "${setups[0]:-}" ] || [ ! -e "${sigs[0]:-}" ]; then
+              echo "::error::Missing Windows NSIS updater installer or signature (*-setup.exe / *-setup.exe.sig)."
+              exit 1
+            fi
+            echo "OK: $(basename "${setups[0]}") + $(basename "${sigs[0]}")"
+          fi

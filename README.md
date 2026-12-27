@@ -45,3 +45,23 @@ npm test
 ## リリース
 
 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` のバージョンを揃えたうえで、`v0.1.0` のように `v` とバージョンを付けたタグを push します。GitHub Actions が Windows と macOS のインストーラーをビルドし、同じ名前の GitHub Release に載せます。成果物はリポジトリの Releases ページに出ます。タグを push したあとは、Actions の Release ワークフローから同じタグを指定して手動実行することもできます。
+
+インストール済みアプリは、同じ GitHub Release の `latest.json` と署名付き成果物を使って自動更新します。起動時に更新を確認し、設定の「表示」からも確認できます。更新のインストールは確認後に行います。
+
+## 自動更新の準備
+
+更新の署名には Tauri updater の鍵が必要です。秘密鍵とパスワードはリポジトリに入れません。
+
+1. 鍵ペアを作ります。パスワードは空にしないでください。
+
+```bash
+npx tauri signer generate -w ~/.tauri/quick-shot.key
+```
+
+2. `~/.tauri/quick-shot.key.pub` の内容（Tauri が書き出す1行の文字列）で、`src-tauri/tauri.conf.json` の `plugins.updater.pubkey` を置き換えます。リポジトリに入っている公開鍵は初期値なので、自分で作った鍵に差し替えてから最初の更新対応リリースを出してください。
+3. GitHub の Settings → Secrets and variables → Actions に、次の secret を追加します。
+   - `TAURI_SIGNING_PRIVATE_KEY`: `~/.tauri/quick-shot.key` の中身
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: 鍵を作ったときのパスワード
+4. 秘密鍵が無いまま `v*` タグを push すると、Release ワークフローは不足している secret 名を出して失敗します。
+
+インストール済みアプリは GitHub Release を認証なしで取りに行きます。リポジトリが private のままだと `latest.json` とインストーラーを取得できないので、自動更新を使う前に Release を未認証でダウンロードできる状態にしてください。
