@@ -51,7 +51,7 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "macOS": {
-      "bundleVersion": "4"
+      "bundleVersion": "5"
     },
     "icon": [
       "icons/32x32.png",
