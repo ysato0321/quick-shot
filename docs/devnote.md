@@ -14,6 +14,12 @@ stdio の引数は設定画面で空白区切りの文字列として編集し�
 
 ローカル確認用のモックは `scripts/mock-openai.mjs` です。`/v1/models` と `/v1/chat/completions` を返します。Base URL は `http://127.0.0.1:8787/v1` のように、ループバックの HTTP を使います。
 
+## 送信するメッセージ
+
+通常は、前付けを除いたスキルの本文を `system`、入力と添付を `user` として送ります。入力が空か空白だけで添付も無いときは、スキルの本文だけを1件の `user` メッセージとして送ります。空の `user` や `system` だけの会話を受け付けない API でも動くようにするためです。スキルの本文も空なら送信しません。
+
+この組み立ては、デスクトップ版の `src-tauri/src/shot.rs` の `build_messages` と、ブラウザプレビューの `src/lib/shot-messages.ts` の `buildMessages` にあります。変えるときは両方を揃えます。
+
 ## 接続先の URL
 
 Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外は `localhost`、`127.0.0.1`、`::1` への HTTP です。それ以外の HTTP と、`http` / `https` 以外のスキームは、設定画面、ブラウザプレビュー、Rust の送信直前で拒否します。保存済みの古い HTTP URL も、送信時に拒否します。リダイレクト先にも同じ規則を当てます。
@@ -32,7 +38,7 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 ## 画面の動作確認
 
-`node scripts/verify-ui.mjs` は、Vite とモック API を空きポートで起動し、Playwright でスキルの登録、モデル一覧の取得、送信、添付、再試行、設定の保存を操作します。各手順のスクリーンショットをライトとダークで保存します。ブラウザプレビューを使うので、MCP、資格情報ストア、自動更新は確かめられません。
+`node scripts/verify-ui.mjs` は、Vite とモック API を空きポートで起動し、Playwright でスキルの登録、モデル一覧の取得、送信、添付、再試行、空の入力での送信、設定の保存を操作します。各手順のスクリーンショットをライトとダークで保存します。ブラウザプレビューを使うので、MCP、資格情報ストア、自動更新は確かめられません。
 
 Playwright は `package.json` に入れていません。手元に無いときは `npm install --no-save playwright` と `npx playwright install chromium` で入れます。
 

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { validateAttachments } from "./attachmentLimits";
 import { endpointUrlError } from "./endpoint-url";
-import { skillSystemPrompt } from "./skill";
+import { buildMessages } from "./shot-messages";
 import { loadBrowserSettings, saveBrowserSettings } from "./secretStorage";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
 import {
@@ -92,21 +92,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
   assertBrowserEndpoint(settings.baseUrl);
   if (!model) throw new Error("モデルが指定されていません");
 
-  let text = request.prompt;
-  const images: Array<{ type: string; image_url: { url: string } }> = [];
-  for (const file of request.attachments) {
-    if (file.text) {
-      text += `\n\n--- 添付テキスト: ${file.name} ---\n${file.text}`;
-    } else if (file.imageBase64) {
-      images.push({
-        type: "image_url",
-        image_url: { url: `data:${file.mime || "image/png"};base64,${file.imageBase64}` },
-      });
-    }
-  }
-
-  const userContent =
-    images.length === 0 ? text : [{ type: "text", text }, ...images];
+  const messages = buildMessages(skill.content, request);
 
   const base = settings.baseUrl.trim().replace(/\/$/, "");
   const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
@@ -119,10 +105,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
     headers,
     body: JSON.stringify({
       model,
-      messages: [
-        { role: "system", content: skillSystemPrompt(skill.content) },
-        { role: "user", content: userContent },
-      ],
+      messages,
     }),
   });
   if (response.url) assertBrowserEndpoint(response.url);

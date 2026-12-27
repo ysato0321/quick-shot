@@ -17,6 +17,7 @@ import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings 
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { settingsEndpointError } from "./lib/endpoint-url";
 import { resolveTheme } from "./lib/settings";
+import { isSkillOnly, shotInputError } from "./lib/shot-messages";
 import {
   defaultSettings,
   MAX_FILES,
@@ -232,15 +233,16 @@ export default function App() {
       setAttachError(NO_SKILL_ERROR);
       return;
     }
-    if (!nextPrompt.trim() && nextAttachments.length === 0) {
-      setAttachError("送信する内容がありません");
-      return;
-    }
     const request = {
       skillId: selectedSkill.id,
       prompt: nextPrompt,
       attachments: nextAttachments,
     };
+    const inputError = shotInputError(selectedSkill.content, request);
+    if (inputError) {
+      setAttachError(inputError);
+      return;
+    }
     const card: ResultCard = {
       id: newId(),
       skillName: selectedSkill.name,
@@ -295,6 +297,10 @@ export default function App() {
   async function pasteAndSend() {
     try {
       const text = await navigator.clipboard.readText();
+      if (selectedSkill && isSkillOnly({ prompt: text, attachments })) {
+        setAttachError("クリップボードに送信する内容がありません");
+        return;
+      }
       setPrompt(text);
       await send(text, attachments);
     } catch {
@@ -305,14 +311,13 @@ export default function App() {
   function onPromptKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     const mod = event.metaKey || event.ctrlKey;
-    if (settings.sendKey === "enter" && !event.shiftKey && !mod) {
-      event.preventDefault();
-      void send();
-    }
-    if (settings.sendKey === "mod-enter" && mod) {
-      event.preventDefault();
-      void send();
-    }
+    const sendPressed =
+      (settings.sendKey === "enter" && !event.shiftKey && !mod) || (settings.sendKey === "mod-enter" && mod);
+    if (!sendPressed) return;
+    event.preventDefault();
+    // 長押しのキーリピートで、空になった入力欄から続けて送らない
+    if (event.repeat) return;
+    void send();
   }
 
   function openSettings(nextTab?: SettingsTab) {
@@ -507,8 +512,8 @@ export default function App() {
                     onKeyDown={onPromptKey}
                     placeholder={
                       settings.sendKey === "enter"
-                        ? "入力して Enter で送信。Shift+Enter で改行。"
-                        : "入力して Ctrl/⌘+Enter で送信。"
+                        ? "入力して Enter で送信。Shift+Enter で改行。空のまま送るとスキルだけを実行します。"
+                        : "入力して Ctrl/⌘+Enter で送信。空のまま送るとスキルだけを実行します。"
                     }
                   />
                   {attachments.length > 0 && (
