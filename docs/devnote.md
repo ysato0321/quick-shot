@@ -36,7 +36,7 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
 
-CI では `rust-cache` で、Rust の依存のビルド結果と `cargo-audit` の実行ファイルを残します。`Cargo.lock` や Rust の版が変わると、その分だけ作り直します。`cargo-audit` の版を上げるときは、`ci.yml` のキャッシュの `key` も同じ版に変えます。
+CI では `rust-cache` で、Rust の依存のビルド結果、`cargo-audit` の実行ファイル、Linux ライブラリの `.deb` を残します。`Cargo.lock` や Rust の版が変わると、その分だけ作り直します。`cargo-audit` の版を上げるときは、`ci.yml` のキャッシュの `key` も同じ版に変えます。
 
 ## 画面の動作確認
 
