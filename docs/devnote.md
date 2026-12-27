@@ -54,6 +54,10 @@ macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bu
 
 `.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージはエージェントが行います。リリース用のタグは、`main` の CI が成功したあとに `Tag release` ジョブが付けます。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
 
+## 並行作業時の PR 前確認
+
+複数のエージェントが平行して作業する場合でも、`main` には直接コミットせず、作業ブランチで PR を開きます。PR を開く前に `git fetch origin --prune` を実行し、最新の `origin/main` を作業ブランチへ取り込んでから検査をやり直します。PR 作成後も、マージ前に同じ確認を行います。
+
 ## アプリ名と識別子
 
 表示名は QuickShot です。既存の設定、秘密情報、自動更新を引き継ぐため、次の識別子は旧名のまま残します。
