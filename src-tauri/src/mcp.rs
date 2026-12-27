@@ -362,7 +362,7 @@ fn macos_available_memory_bytes() -> Option<u64> {
         let mut stats: libc::vm_statistics64 = std::mem::zeroed();
         let mut count = libc::HOST_VM_INFO64_COUNT;
         let status = libc::host_statistics64(
-            libc::mach_host_self(),
+            mach2::mach_init::mach_host_self(),
             libc::HOST_VM_INFO64,
             &mut stats as *mut libc::vm_statistics64 as *mut libc::integer_t,
             &mut count,

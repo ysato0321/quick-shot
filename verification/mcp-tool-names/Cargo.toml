@@ -12,3 +12,4 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macr
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+mach2 = "0.8.1"
