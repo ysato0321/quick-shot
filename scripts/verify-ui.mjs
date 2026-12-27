@@ -242,6 +242,23 @@ try {
     await page.locator(".chips").getByText("replacement-0.txt").waitFor();
   });
 
+  await step("HTTP MCP 設定に OAuth のログイン操作が表示される", async () => {
+    await button("設定").click();
+    await button("MCP").click();
+    await button("追加").click();
+    await page.getByLabel("接続方式").selectOption("http");
+    await page.getByLabel("URL").fill("https://focus.toggl.com/mcp");
+    const oauth = page.locator(".tool-permissions").filter({ hasText: "OAuth 認証" });
+    await oauth.getByRole("button", { name: "ログイン", exact: true }).waitFor();
+    assert.equal(await oauth.getByRole("button", { name: "ログアウト", exact: true }).count(), 0);
+    await sees("ブラウザでサーバーにログインし、Bearer トークンを OS の資格情報ストアに保存します。");
+    await button("保存").click();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.equal(saved.mcpServers.at(-1).url, "https://focus.toggl.com/mcp");
+    assert.equal("oauth" in saved.mcpServers.at(-1), false, "OAuth トークンが設定に保存されています");
+    await page.locator(".back-link").click();
+  });
+
   await step("API が落ちているとエラーになり、復旧後に再試行できる", async () => {
     await stop(mock);
     await prompt.fill("RETRY-MARKER");

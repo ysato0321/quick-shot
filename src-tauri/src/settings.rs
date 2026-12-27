@@ -1,3 +1,4 @@
+use crate::oauth::clear_tokens_with;
 use crate::secrets::{mcp_env_account, write_secret, OsSecretStore, SecretStore, API_KEY_ACCOUNT};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -155,6 +156,7 @@ fn persist_secrets(
         for server in &previous.mcp_servers {
             if !current_ids.iter().any(|id| *id == server.id) {
                 store.delete(&mcp_env_account(&server.id))?;
+                clear_tokens_with(store, &server.id)?;
             }
         }
     }

@@ -5,6 +5,15 @@
 
 mod settings;
 
+// oauth.rs is tested in the application crate. The dispatch harness needs only
+// the access-token lookup used by mcp.rs, without the OAuth network flow.
+#[allow(dead_code)]
+mod oauth {
+    pub async fn access_token(_server_id: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+}
+
 #[allow(dead_code)]
 #[path = "../../../src-tauri/src/endpoint_url.rs"]
 mod endpoint_url;

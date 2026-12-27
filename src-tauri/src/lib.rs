@@ -1,6 +1,7 @@
 mod endpoint_url;
 mod mcp;
 mod models;
+mod oauth;
 mod secrets;
 mod settings;
 mod shot;
@@ -36,6 +37,27 @@ async fn run_shot(app: AppHandle, request: ShotRequest) -> Result<ShotResult, St
 }
 
 #[tauri::command]
+async fn mcp_oauth_status(server_id: String) -> Result<bool, String> {
+    Ok(oauth::load_tokens(&server_id)?.is_some())
+}
+
+#[tauri::command]
+async fn mcp_oauth_login(
+    app: AppHandle,
+    server_id: String,
+    resource: String,
+) -> Result<(), String> {
+    let tokens = oauth::login(&app, &resource).await?;
+    oauth::save_tokens(&server_id, &tokens)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mcp_oauth_logout(server_id: String) -> Result<(), String> {
+    oauth::clear_tokens(&server_id)
+}
+
+#[tauri::command]
 async fn list_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
     models::list_models(&base_url, &api_key).await
 }
@@ -58,13 +80,17 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             load_settings,
             save_settings,
             run_shot,
             list_models,
-            list_mcp_tools
+            list_mcp_tools,
+            mcp_oauth_status,
+            mcp_oauth_login,
+            mcp_oauth_logout
         ])
         .run(tauri::generate_context!())
         .expect("error while running QuickShot");

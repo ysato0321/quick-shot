@@ -49,6 +49,7 @@ pub struct StdioClient {
 
 pub struct HttpClient {
     url: String,
+    bearer_token: Option<String>,
     session_id: Option<String>,
     next_id: i64,
     http: reqwest::Client,
@@ -63,8 +64,10 @@ impl McpClient {
                 }
                 check_endpoint_url(&server.url)
                     .map_err(|err| format!("MCP「{}」: {err}", server.name))?;
+                let bearer_token = crate::oauth::access_token(&server.id).await?;
                 let mut client = Self::Http(HttpClient {
                     url: server.url.trim().to_string(),
+                    bearer_token,
                     session_id: None,
                     next_id: 1,
                     http: http_client(MCP_TIMEOUT)?,
@@ -114,7 +117,7 @@ impl McpClient {
             json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": { "name": "QuickShot", "version": "2.5.0" }
+                "clientInfo": { "name": "QuickShot", "version": "2.6.0" }
             }),
         )
         .await?;
@@ -273,6 +276,9 @@ impl HttpClient {
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .json(&body);
+        if let Some(token) = &self.bearer_token {
+            req = req.bearer_auth(token);
+        }
         if let Some(session) = &self.session_id {
             req = req.header("Mcp-Session-Id", session);
         }
