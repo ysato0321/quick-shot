@@ -1,3 +1,4 @@
+import { isAllowedEndpointUrl } from "./endpoint-url.ts";
 import type { McpServer, McpToolPermission } from "./types.ts";
 
 export function isToolAllowed(
@@ -67,6 +68,6 @@ export function setToolAllowed(
 }
 
 export function canFetchMcpTools(server: Pick<McpServer, "transport" | "command" | "url">): boolean {
-  if (server.transport === "http") return server.url.trim().length > 0;
+  if (server.transport === "http") return isAllowedEndpointUrl(server.url);
   return server.command.trim().length > 0;
 }

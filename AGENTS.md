@@ -35,7 +35,7 @@ npm test            # src/lib/*.test.ts の Node テスト
 npm run build       # tsc --noEmit + vite build
 ```
 
-GitHub Actions の `.github/workflows/ci.yml` が、プルリクエストと `main` への push で `npm ci`、`npm test`、`npm run build` を実行する。エージェントはローカルでも同じ順で回し、CI が赤のまま PR を放置しない。
+GitHub Actions の `.github/workflows/ci.yml` が、プルリクエストと `main` への push で `npm ci`、`npm test`、`npm run build`、`npm run check:dist`、`src-tauri` の `cargo fmt --check` / `cargo clippy` / `cargo test`、`./scripts/verify-mcp-tool-dispatch.sh`、`cargo audit` を実行する。エージェントはローカルでも同じ順で回し、CI が赤のまま PR を放置しない。
 
 Rust を触ったときは、環境に Rust と Tauri のシステム依存がある場合に限り、次も実行する。
 

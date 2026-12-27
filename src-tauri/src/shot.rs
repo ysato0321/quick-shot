@@ -1,3 +1,4 @@
+use crate::endpoint_url::{check_endpoint_url, http_client};
 use crate::mcp::{allocate_openai_tool_name, tool_is_allowed, tools_to_openai, McpClient, McpTool};
 use crate::settings::{Settings, Skill};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -57,6 +58,7 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
     if settings.base_url.trim().is_empty() {
         return Err("Base URL が空です".into());
     }
+    check_endpoint_url(&settings.base_url)?;
 
     let mut clients: HashMap<String, McpClient> = HashMap::new();
     let mut tools: Vec<McpTool> = Vec::new();
@@ -125,10 +127,7 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
         }),
     ];
 
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let http = http_client(Duration::from_secs(180))?;
 
     let openai_tools = tools_to_openai(&tools);
     let mut tool_rounds = 0usize;
@@ -343,6 +342,7 @@ async fn call_chat(
     body: &Value,
 ) -> Result<Value, String> {
     let url = chat_url(&settings.base_url);
+    check_endpoint_url(&url)?;
     let mut req = http.post(&url).json(body);
     if !settings.api_key.trim().is_empty() {
         req = req.bearer_auth(settings.api_key.trim());
@@ -351,6 +351,7 @@ async fn call_chat(
         .send()
         .await
         .map_err(|e| format!("API に接続できません: {e}"))?;
+    check_endpoint_url(response.url().as_str())?;
     let status = response.status();
     let text = response
         .text()

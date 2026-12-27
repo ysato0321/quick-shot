@@ -1,3 +1,4 @@
+mod endpoint_url;
 mod mcp;
 mod models;
 mod secrets;

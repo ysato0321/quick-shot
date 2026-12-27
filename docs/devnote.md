@@ -10,7 +10,11 @@ MCP の各サーバー設定に、取得したツール名と許可フラグを�
 
 デスクトップ版では、API キーと MCP の環境変数を OS の資格情報ストア（Windows 資格情報マネージャー、macOS キーチェーン）に保存します。`settings.json` にはこれらの値を書きません。既存の平文は初回読み込みで移し、ファイルから消します。
 
-ローカル確認用のモックは `scripts/mock-openai.mjs` です。`/v1/models` と `/v1/chat/completions` を返します。
+ローカル確認用のモックは `scripts/mock-openai.mjs` です。`/v1/models` と `/v1/chat/completions` を返します。Base URL は `http://127.0.0.1:8787/v1` のように、ループバックの HTTP を使います。
+
+## 接続先の URL
+
+Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外は `localhost`、`127.0.0.1`、`::1` への HTTP です。それ以外の HTTP と、`http` / `https` 以外のスキームは、設定画面、ブラウザプレビュー、Rust の送信直前で拒否します。保存済みの古い HTTP URL も、送信時に拒否します。リダイレクト先にも同じ規則を当てます。
 
 ## CSP
 
@@ -37,4 +41,4 @@ MCP の各サーバー設定に、取得したツール名と許可フラグを�
 - macOS: Xcode Command Line Tools
 - Windows: Visual Studio の C++ ビルドツール、WebView2、Git for Windows（bash）
 
-タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu のままです。
+タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu のままです。PR の CI は `src-tauri` の形式確認、Clippy、テストと、MCP ツール名の検証スクリプトも回します。

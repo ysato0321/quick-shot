@@ -17,6 +17,8 @@ test("enables model fetch only when Base URL and API key are both filled", () =>
   assert.equal(canFetchModels("  ", "sk-test"), false);
   assert.equal(canFetchModels("https://api.openai.com/v1", "  "), false);
   assert.equal(canFetchModels("https://api.openai.com/v1", "sk-test"), true);
+  assert.equal(canFetchModels("http://127.0.0.1:8787/v1", "sk-test"), true);
+  assert.equal(canFetchModels("http://example.com/v1", "sk-test"), false);
 });
 
 test("builds the OpenAI-compatible models URL from Base URL", () => {
@@ -114,5 +116,9 @@ test("labels API status from credentials and a successful models fetch", () => {
   assert.equal(
     apiStatusLabel({ apiKey: "sk", baseUrl: "https://api.openai.com/v1" }, true),
     "API 接続済み",
+  );
+  assert.equal(
+    apiStatusLabel({ apiKey: "sk", baseUrl: "http://example.com/v1" }, false),
+    "API 未設定",
   );
 });

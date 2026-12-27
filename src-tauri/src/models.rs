@@ -1,3 +1,4 @@
+use crate::endpoint_url::{check_endpoint_url, http_client};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -66,19 +67,18 @@ pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<String>, S
     if base_url.trim().is_empty() {
         return Err("Base URL が空です".into());
     }
+    check_endpoint_url(base_url)?;
     if api_key.trim().is_empty() {
         return Err("API キーが空です".into());
     }
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let http = http_client(Duration::from_secs(30))?;
     let mut req = http.get(models_url(base_url));
     req = req.bearer_auth(api_key.trim());
     let response = req
         .send()
         .await
         .map_err(|e| format!("モデル一覧を取得できません: {e}"))?;
+    check_endpoint_url(response.url().as_str())?;
     let status = response.status();
     let text = response
         .text()
