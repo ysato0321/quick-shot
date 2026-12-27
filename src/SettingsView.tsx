@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   IconCheck,
   IconDoc,
@@ -13,6 +13,7 @@ import {
   IconTrash,
 } from "./icons";
 import { listMcpTools } from "./lib/backend";
+import { formatMcpArgs, parseMcpArgs } from "./lib/mcp-args";
 import { canFetchMcpTools, mergeListedTools, setToolAllowed } from "./lib/mcp-tools";
 import { endpointUrlError } from "./lib/endpoint-url";
 import { canFetchModels, modelSelectOptions } from "./lib/settings";
@@ -93,6 +94,15 @@ export default function SettingsView({
   const [mcpToolsBusy, setMcpToolsBusy] = useState(false);
   const [mcpToolsError, setMcpToolsError] = useState("");
   const [mcpToolsStatus, setMcpToolsStatus] = useState("");
+  const selectedMcpKey = selectedMcp?.id ?? "";
+  const [mcpArgsText, setMcpArgsText] = useState(() => formatMcpArgs(selectedMcp?.args ?? []));
+
+  useEffect(() => {
+    // Reload the field only when the selected server changes. Depending on
+    // `args` would rejoin on every keystroke and drop a typed space.
+    const server = draft.mcpServers.find((item) => item.id === selectedMcpKey) ?? draft.mcpServers[0];
+    setMcpArgsText(formatMcpArgs(server?.args ?? []));
+  }, [selectedMcpKey]);
 
   function updateSkill(id: string, patch: Partial<Skill>) {
     setDraft((current) => ({
@@ -153,6 +163,7 @@ export default function SettingsView({
     setDraft((current) => ({ ...current, mcpServers: [...current.mcpServers, server] }));
     setSelectedMcpId(server.id);
     setMcpSnapshot(server);
+    setMcpArgsText("");
     setMcpToolsError("");
     setMcpToolsStatus("");
   }
@@ -384,6 +395,7 @@ export default function SettingsView({
                     onClick={() => {
                       setSelectedMcpId(server.id);
                       setMcpSnapshot(server);
+                      setMcpArgsText(formatMcpArgs(server.args));
                       setMcpToolsError("");
                       setMcpToolsStatus("");
                     }}
@@ -452,12 +464,12 @@ export default function SettingsView({
                       引数（args）
                       <textarea
                         className="code short"
-                        value={selectedMcp.args.join(" ")}
-                        onChange={(event) =>
-                          updateMcp(selectedMcp.id, {
-                            args: event.target.value.split(/\s+/).filter(Boolean),
-                          })
-                        }
+                        value={mcpArgsText}
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          setMcpArgsText(next);
+                          updateMcp(selectedMcp.id, { args: parseMcpArgs(next) });
+                        }}
                       />
                     </label>
                     <p className="hint">引数は空白区切りで入力します。</p>
@@ -561,6 +573,7 @@ export default function SettingsView({
                           updateMcp(mcpSnapshot.id, mcpSnapshot);
                         }
                         setSelectedMcpId(mcpSnapshot.id);
+                        setMcpArgsText(formatMcpArgs(mcpSnapshot.args));
                       }}
                     >
                       キャンセル
