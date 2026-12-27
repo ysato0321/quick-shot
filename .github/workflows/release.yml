@@ -157,19 +157,14 @@ jobs:
       matrix:
         include:
           - name: Windows
-            osLabel: Windows
-            archLabel: X64
+            platform: windows-latest
             args: ""
             rustTarget: ""
           - name: macOS Apple Silicon
-            osLabel: macOS
-            archLabel: ARM64
+            platform: macos-latest
             args: "--target aarch64-apple-darwin"
             rustTarget: "aarch64-apple-darwin"
-    runs-on:
-      - self-hosted
-      - ${{ matrix.osLabel }}
-      - ${{ matrix.archLabel }}
+    runs-on: ${{ matrix.platform }}
     steps:
       - name: Check out release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -181,7 +176,8 @@ jobs:
         with:
           # vite@8.4.6 and @vitejs/plugin-react@6.4.0 require ^20.19.0 || >=22.12.0
           node-version: "22"
-          # キャッシュは使わない。タグの実行で保存したものは別のタグから読めず、保存に数分かかるだけになる
+          # キャッシュは使わない。タグの実行で保存したものは別のタグから読めず、保存の手間だけが増える
+          package-manager-cache: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
