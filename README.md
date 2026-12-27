@@ -18,7 +18,7 @@ SKILL.md を貼り付けて登録し、選んだスキルへワンショット�
 
 ## 開発
 
-Node.js 20 以降と Rust が必要です。Linux では Tauri のシステム依存（WebKitGTK など）も必要です。
+Node.js 20.19 以降（20.x）または 22.12 以降と Rust が必要です。Linux では Tauri のシステム依存（WebKitGTK など）も必要です。
 
 ```bash
 npm install
