@@ -1,5 +1,6 @@
 mod mcp;
 mod models;
+mod secrets;
 mod settings;
 mod shot;
 

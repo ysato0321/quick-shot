@@ -1,6 +1,7 @@
+use crate::secrets::{mcp_env_account, write_secret, OsSecretStore, SecretStore, API_KEY_ACCOUNT};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +33,7 @@ pub struct McpServer {
     pub transport: String,
     pub command: String,
     pub args: Vec<String>,
+    #[serde(default)]
     pub env: String,
     pub url: String,
     #[serde(default)]
@@ -41,6 +43,7 @@ pub struct McpServer {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(default)]
     pub api_key: String,
     pub base_url: String,
     pub default_model: String,
@@ -116,29 +119,146 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("settings.json"))
 }
 
-pub fn load(app: &AppHandle) -> Result<Settings, String> {
-    let path = settings_path(app)?;
-    if !path.exists() {
-        return Ok(Settings::default());
+fn has_plaintext_secrets(settings: &Settings) -> bool {
+    !settings.api_key.trim().is_empty()
+        || settings
+            .mcp_servers
+            .iter()
+            .any(|server| !server.env.trim().is_empty())
+}
+
+fn redact_secrets(settings: &Settings) -> Settings {
+    let mut redacted = settings.clone();
+    redacted.api_key.clear();
+    for server in &mut redacted.mcp_servers {
+        server.env.clear();
     }
-    let raw = fs::read_to_string(&path).map_err(|e| format!("設定を読めません: {e}"))?;
+    redacted
+}
+
+fn persist_secrets(
+    store: &dyn SecretStore,
+    previous: Option<&Settings>,
+    settings: &Settings,
+) -> Result<(), String> {
+    write_secret(store, API_KEY_ACCOUNT, &settings.api_key)?;
+
+    let current_ids: Vec<&str> = settings
+        .mcp_servers
+        .iter()
+        .map(|server| server.id.as_str())
+        .collect();
+    for server in &settings.mcp_servers {
+        write_secret(store, &mcp_env_account(&server.id), &server.env)?;
+    }
+    if let Some(previous) = previous {
+        for server in &previous.mcp_servers {
+            if !current_ids.iter().any(|id| *id == server.id) {
+                store.delete(&mcp_env_account(&server.id))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn hydrate_secrets(store: &dyn SecretStore, settings: &mut Settings) -> Result<(), String> {
+    if settings.api_key.trim().is_empty() {
+        if let Some(value) = store.get(API_KEY_ACCOUNT)? {
+            settings.api_key = value;
+        }
+    }
+    for server in &mut settings.mcp_servers {
+        if server.env.trim().is_empty() {
+            if let Some(value) = store.get(&mcp_env_account(&server.id))? {
+                server.env = value;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn migrate_plaintext_secrets(store: &dyn SecretStore, settings: &Settings) -> Result<bool, String> {
+    if !has_plaintext_secrets(settings) {
+        return Ok(false);
+    }
+    persist_secrets(store, None, settings)?;
+    Ok(true)
+}
+
+fn read_settings_file(path: &Path) -> Result<Settings, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("設定を読めません: {e}"))?;
     let mut settings: Settings =
         serde_json::from_str(&raw).map_err(|e| format!("設定の形式が不正です: {e}"))?;
     settings.normalize();
     Ok(settings)
 }
 
-pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
-    let path = settings_path(app)?;
+fn write_settings_file(path: &Path, settings: &Settings) -> Result<(), String> {
+    let raw = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    fs::write(path, raw).map_err(|e| format!("設定を保存できません: {e}"))
+}
+
+pub fn load_from_path(path: &Path, store: &dyn SecretStore) -> Result<Settings, String> {
+    if !path.exists() {
+        return Ok(Settings::default());
+    }
+    let mut settings = read_settings_file(path)?;
+    if migrate_plaintext_secrets(store, &settings)? {
+        write_settings_file(path, &redact_secrets(&settings))?;
+    }
+    hydrate_secrets(store, &mut settings)?;
+    Ok(settings)
+}
+
+pub fn save_to_path(
+    path: &Path,
+    store: &dyn SecretStore,
+    settings: &Settings,
+) -> Result<(), String> {
     let mut to_save = settings.clone();
     to_save.normalize();
-    let raw = serde_json::to_string_pretty(&to_save).map_err(|e| e.to_string())?;
-    fs::write(&path, raw).map_err(|e| format!("設定を保存できません: {e}"))
+    let previous = if path.exists() {
+        read_settings_file(path).ok()
+    } else {
+        None
+    };
+    persist_secrets(store, previous.as_ref(), &to_save)?;
+    write_settings_file(path, &redact_secrets(&to_save))
+}
+
+pub fn load(app: &AppHandle) -> Result<Settings, String> {
+    load_from_path(&settings_path(app)?, &OsSecretStore)
+}
+
+pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
+    save_to_path(&settings_path(app)?, &OsSecretStore, settings)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{load_from_path, save_to_path, McpServer, Settings};
+    use crate::secrets::{mcp_env_account, MemorySecretStore, SecretStore, API_KEY_ACCOUNT};
+    use std::fs;
+    use std::path::PathBuf;
+    use uuid::Uuid;
+
+    fn temp_path() -> PathBuf {
+        std::env::temp_dir().join(format!("quick-shot-settings-{}.json", Uuid::new_v4()))
+    }
+
+    fn sample_server(id: &str, env: &str) -> McpServer {
+        McpServer {
+            id: id.into(),
+            name: "mcp".into(),
+            enabled: true,
+            transport: "stdio".into(),
+            command: "npx".into(),
+            args: vec!["server".into()],
+            env: env.into(),
+            url: String::new(),
+            tools: Vec::new(),
+        }
+    }
 
     #[test]
     fn migrates_legacy_dark_mode() {
@@ -228,5 +348,122 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.mcp_servers[0].tools[0].name, "read_file");
         assert!(!settings.mcp_servers[0].tools[0].allowed);
+    }
+
+    #[test]
+    fn migrates_plaintext_secrets_and_redacts_the_file() {
+        let path = temp_path();
+        let store = MemorySecretStore::default();
+        let raw = r#"{
+          "apiKey": "sk-live-secret",
+          "baseUrl": "https://api.openai.com/v1",
+          "defaultModel": "gpt-4o-mini",
+          "sendKey": "enter",
+          "theme": "system",
+          "fontSize": 15,
+          "skills": [],
+          "mcpServers": [{
+            "id": "srv-1",
+            "name": "files",
+            "enabled": true,
+            "transport": "stdio",
+            "command": "npx",
+            "args": ["-y", "mcp"],
+            "env": "TOKEN=mcp-secret\nDEBUG=1",
+            "url": ""
+          }]
+        }"#;
+        fs::write(&path, raw).unwrap();
+
+        let loaded = load_from_path(&path, &store).unwrap();
+        assert_eq!(loaded.api_key, "sk-live-secret");
+        assert_eq!(loaded.mcp_servers[0].env, "TOKEN=mcp-secret\nDEBUG=1");
+        assert_eq!(
+            store.get(API_KEY_ACCOUNT).unwrap().as_deref(),
+            Some("sk-live-secret")
+        );
+        assert_eq!(
+            store.get(&mcp_env_account("srv-1")).unwrap().as_deref(),
+            Some("TOKEN=mcp-secret\nDEBUG=1")
+        );
+
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("sk-live-secret"));
+        assert!(!saved.contains("mcp-secret"));
+        assert!(!saved.contains("TOKEN="));
+        let on_disk: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(on_disk.api_key.is_empty());
+        assert!(on_disk.mcp_servers[0].env.is_empty());
+        assert_eq!(on_disk.mcp_servers[0].command, "npx");
+        assert_eq!(on_disk.base_url, "https://api.openai.com/v1");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn save_keeps_non_secrets_in_the_file_and_secrets_in_the_store() {
+        let path = temp_path();
+        let store = MemorySecretStore::default();
+        let settings = Settings {
+            api_key: "sk-save".into(),
+            mcp_servers: vec![sample_server("srv-2", "API_KEY=hidden")],
+            ..Settings::default()
+        };
+
+        save_to_path(&path, &store, &settings).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("sk-save"));
+        assert!(!saved.contains("hidden"));
+        assert!(saved.contains("srv-2"));
+        assert!(saved.contains("https://api.openai.com/v1"));
+
+        let loaded = load_from_path(&path, &store).unwrap();
+        assert_eq!(loaded.api_key, "sk-save");
+        assert_eq!(loaded.mcp_servers[0].env, "API_KEY=hidden");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn clearing_or_removing_secrets_deletes_store_entries() {
+        let path = temp_path();
+        let store = MemorySecretStore::default();
+        let first = Settings {
+            api_key: "sk-old".into(),
+            mcp_servers: vec![
+                sample_server("keep", "KEEP=1"),
+                sample_server("drop", "DROP=secret"),
+            ],
+            ..Settings::default()
+        };
+        save_to_path(&path, &store, &first).unwrap();
+
+        let second = Settings {
+            api_key: String::new(),
+            mcp_servers: vec![sample_server("keep", "")],
+            ..Settings::default()
+        };
+        save_to_path(&path, &store, &second).unwrap();
+
+        assert_eq!(store.get(API_KEY_ACCOUNT).unwrap(), None);
+        assert_eq!(store.get(&mcp_env_account("keep")).unwrap(), None);
+        assert_eq!(store.get(&mcp_env_account("drop")).unwrap(), None);
+
+        let loaded = load_from_path(&path, &store).unwrap();
+        assert!(loaded.api_key.is_empty());
+        assert!(loaded.mcp_servers[0].env.is_empty());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn missing_file_returns_defaults_without_creating_one() {
+        let path = temp_path();
+        let store = MemorySecretStore::default();
+        store.set(API_KEY_ACCOUNT, "sk-store-only").unwrap();
+
+        let loaded = load_from_path(&path, &store).unwrap();
+        assert!(loaded.api_key.is_empty());
+        assert!(!path.exists());
     }
 }

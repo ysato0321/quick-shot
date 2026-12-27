@@ -1,17 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { validateAttachments } from "./attachmentLimits";
 import { skillSystemPrompt } from "./skill";
+import { loadBrowserSettings, saveBrowserSettings } from "./secretStorage";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
 import {
-  defaultSettings,
   type McpServer,
   type McpToolPermission,
   type Settings,
   type ShotRequest,
   type ShotResult,
 } from "./types";
-
-const STORAGE_KEY = "quick-shot-settings";
 
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -21,9 +19,7 @@ export async function loadSettings(): Promise<Settings> {
   if (isTauri()) {
     return normalizeSettings(await invoke<Settings>("load_settings"));
   }
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return defaultSettings();
-  return normalizeSettings(JSON.parse(raw));
+  return loadBrowserSettings(localStorage, sessionStorage);
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
@@ -31,7 +27,7 @@ export async function saveSettings(settings: Settings): Promise<void> {
     await invoke("save_settings", { settings });
     return;
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  saveBrowserSettings(localStorage, sessionStorage, settings);
 }
 
 export async function listModels(baseUrl: string, apiKey: string): Promise<string[]> {
