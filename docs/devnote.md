@@ -30,6 +30,12 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
 
+## 画面の動作確認
+
+`node scripts/verify-ui.mjs` は、Vite とモック API を空きポートで起動し、Playwright でスキルの登録、モデル一覧の取得、送信、添付、再試行、設定の保存を操作します。各手順のスクリーンショットをライトとダークで保存します。ブラウザプレビューを使うので、MCP、資格情報ストア、自動更新は確かめられません。
+
+Playwright は `package.json` に入れていません。手元に無いときは `npm install --no-save playwright` と `npx playwright install chromium` で入れます。
+
 ## ビルド番号
 
 macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。リリースの準備で `npm run bump:bundle` を実行すると、この値が 1 増えます。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
