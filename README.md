@@ -1,6 +1,6 @@
 # quick-shot
 
-SKILL.md を貼り付けて登録し、選んだスキルへワンショットで送る OpenAI 互換 API クライアントです。MCP ツール呼び出しは内部で自動処理します。Windows と macOS 向けのデスクトップアプリで、Tauri 2 で動きます。
+SKILL.md を貼り付けて登録し、選んだスキルへワンショットで送る OpenAI 互換 API クライアントです。MCP ツール呼び出しは内部で自動処理します。Windows と macOS（Apple Silicon）向けのデスクトップアプリで、Tauri 2 で動きます。
 
 ## できること
 
@@ -19,7 +19,7 @@ SKILL.md を貼り付けて登録し、選んだスキルへワンショット�
 
 ## インストール
 
-Windows と macOS のインストーラーは、リポジトリの [Releases](https://github.com/ysato0321/quick-shot/releases) ページにあります。
+Windows と macOS（Apple Silicon）のインストーラーは、リポジトリの [Releases](https://github.com/ysato0321/quick-shot/releases) ページにあります。
 
 インストール済みアプリは起動時に更新を確認します。設定の「API と一般」からも確認できます。更新のインストールは確認後に行います。
 
