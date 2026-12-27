@@ -16,7 +16,7 @@ import { filesToAttachments } from "./lib/attachments";
 import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { settingsEndpointError } from "./lib/endpoint-url";
-import { resolveTheme } from "./lib/settings";
+import { modelSelectOptions, resolveTheme } from "./lib/settings";
 import { isSkillOnly, shotInputError } from "./lib/shot-messages";
 import {
   defaultSettings,
@@ -52,6 +52,7 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>(defaultSettings());
   const [ready, setReady] = useState(false);
   const [selectedSkillId, setSelectedSkillId] = useState<string>("");
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const [attachError, setAttachError] = useState("");
@@ -195,6 +196,8 @@ export default function App() {
   );
 
   const runningCount = cards.filter((card) => card.status === "running").length;
+  const model = selectedModel ?? (selectedSkill?.model || settings.defaultModel);
+  const modelOptions = modelSelectOptions(settings.availableModels, model);
 
   async function persist(next: Settings): Promise<boolean> {
     const urlError = settingsEndpointError(next);
@@ -209,6 +212,7 @@ export default function App() {
     };
     setSettings(normalized);
     setDraft(normalized);
+    setSelectedModel(null);
     if (normalized.skills.length > 0) {
       setAttachError((current) => (current === NO_SKILL_ERROR ? "" : current));
     }
@@ -233,16 +237,24 @@ export default function App() {
       setAttachError(NO_SKILL_ERROR);
       return;
     }
+    const nextSettings: Settings = {
+      ...settings,
+      skills: settings.skills.map((skill) =>
+        skill.id === selectedSkill.id ? { ...skill, model } : skill,
+      ),
+    };
     const request = {
       skillId: selectedSkill.id,
       prompt: nextPrompt,
       attachments: nextAttachments,
+      model,
     };
     const inputError = shotInputError(selectedSkill.content, request);
     if (inputError) {
       setAttachError(inputError);
       return;
     }
+    void persist(nextSettings);
     const card: ResultCard = {
       id: newId(),
       skillName: selectedSkill.name,
@@ -250,7 +262,7 @@ export default function App() {
       status: "running",
       content: "",
       error: "",
-      model: selectedSkill.model || settings.defaultModel,
+      model,
       toolRounds: 0,
       toolTrace: [],
       request,
@@ -260,17 +272,22 @@ export default function App() {
     setPrompt("");
     setAttachments([]);
     setAttachError("");
-    await executeCard(card.id, request, selectedSkill.name);
+    await executeCard(card.id, request, selectedSkill.name, nextSettings);
   }
 
-  async function executeCard(id: string, request: ResultCard["request"], skillName: string) {
+  async function executeCard(
+    id: string,
+    request: ResultCard["request"],
+    skillName: string,
+    requestSettings: Settings = settings,
+  ) {
     setCards((current) =>
       current.map((card) =>
         card.id === id ? { ...card, status: "running", error: "", skillName } : card,
       ),
     );
     try {
-      const result = await runShot(request, settings);
+      const result = await runShot(request, requestSettings);
       setCards((current) =>
         current.map((card) =>
           card.id === id
@@ -409,7 +426,10 @@ export default function App() {
                       key={skill.id}
                       type="button"
                       className={skill.id === selectedSkill?.id ? "skill active" : "skill"}
-                      onClick={() => setSelectedSkillId(skill.id)}
+                      onClick={() => {
+                        setSelectedSkillId(skill.id);
+                        setSelectedModel(null);
+                      }}
                     >
                       <IconDoc size={16} />
                       <span>
@@ -491,7 +511,10 @@ export default function App() {
                         <IconDoc size={14} />
                         <select
                           value={selectedSkill?.id ?? ""}
-                          onChange={(event) => setSelectedSkillId(event.target.value)}
+                          onChange={(event) => {
+                            setSelectedSkillId(event.target.value);
+                            setSelectedModel(null);
+                          }}
                           disabled={settings.skills.length === 0}
                         >
                           {settings.skills.length === 0 && <option value="">未登録</option>}
@@ -503,7 +526,23 @@ export default function App() {
                         </select>
                       </span>
                     </label>
-                    <p className="model-meta">{selectedSkill?.model || settings.defaultModel}</p>
+                    <label className="model-picker">
+                      モデル
+                      <span className="picker-control">
+                        <select
+                          aria-label="使用モデル"
+                          value={model}
+                          onChange={(event) => setSelectedModel(event.target.value)}
+                          disabled={!selectedSkill}
+                        >
+                          {modelOptions.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                    </label>
                   </div>
                   <textarea
                     ref={promptRef}
@@ -609,7 +648,12 @@ function ResultCardView({
 }: {
   card: ResultCard;
   featured?: boolean;
-  onRetry: (id: string, request: ResultCard["request"], skillName: string) => Promise<void>;
+  onRetry: (
+    id: string,
+    request: ResultCard["request"],
+    skillName: string,
+    settings?: Settings,
+  ) => Promise<void>;
 }) {
   return (
     <article className={`card ${card.status}${featured ? " featured" : ""}`}>

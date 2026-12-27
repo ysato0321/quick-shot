@@ -31,6 +31,9 @@ pub struct ShotRequest {
     pub skill_id: String,
     pub prompt: String,
     pub attachments: Vec<AttachmentIn>,
+    /// フロントが選んだモデル。古いリクエストでは空文字列として扱います。
+    #[serde(default)]
+    pub model: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,7 +54,7 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
         .find(|s| s.id == request.skill_id)
         .ok_or_else(|| "スキルが見つかりません".to_string())?;
 
-    let model = resolve_model(settings, skill);
+    let model = resolve_model(settings, skill, &request.model);
     if model.trim().is_empty() {
         return Err("モデルが指定されていません。設定かスキルでモデルを指定してください".into());
     }
@@ -241,8 +244,10 @@ fn skill_system_prompt(raw: &str) -> String {
     content.to_string()
 }
 
-fn resolve_model(settings: &Settings, skill: &Skill) -> String {
-    if !skill.model.trim().is_empty() {
+fn resolve_model(settings: &Settings, skill: &Skill, requested_model: &str) -> String {
+    if !requested_model.trim().is_empty() {
+        requested_model.trim().to_string()
+    } else if !skill.model.trim().is_empty() {
         skill.model.trim().to_string()
     } else {
         settings.default_model.trim().to_string()
@@ -481,6 +486,7 @@ mod tests {
             skill_id: "daily".into(),
             prompt: prompt.into(),
             attachments,
+            model: String::new(),
         }
     }
 
@@ -537,5 +543,36 @@ mod tests {
                 2
             );
         }
+    }
+    #[test]
+    fn request_model_precedes_saved_skill_and_default_models() {
+        let settings = Settings {
+            default_model: "default-model".into(),
+            ..Settings::default()
+        };
+        let skill = Skill {
+            id: "skill".into(),
+            name: "skill".into(),
+            description: String::new(),
+            model: "saved-skill-model".into(),
+            content: String::new(),
+        };
+
+        assert_eq!(
+            resolve_model(&settings, &skill, "chosen-model"),
+            "chosen-model"
+        );
+        assert_eq!(resolve_model(&settings, &skill, "  "), "saved-skill-model");
+        assert_eq!(
+            resolve_model(
+                &settings,
+                &Skill {
+                    model: String::new(),
+                    ..skill
+                },
+                ""
+            ),
+            "default-model"
+        );
     }
 }

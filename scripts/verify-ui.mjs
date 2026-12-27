@@ -162,7 +162,20 @@ try {
     await button("ワークスペースに戻る").click();
   });
 
+  await step("メイン画面でモデルを選び、送信時にスキルへ保存される", async () => {
+    const modelPicker = page.getByLabel("使用モデル");
+    await modelPicker.selectOption("gpt-4o");
+    await prompt.fill("MODEL-PICKER-MARKER");
+    await prompt.press("Enter");
+    await cards.first().getByRole("heading", { name: "モック応答" }).waitFor();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.equal(saved.skills[0].model, "gpt-4o");
+    await page.reload();
+    await page.getByLabel("使用モデル").selectOption("gpt-4o");
+  });
+
   await step("Enter で送信し、Markdown の応答が表示される", async () => {
+    await page.getByLabel("使用モデル").selectOption("gpt-4.1-mini");
     await prompt.fill("PROMPT-MARKER");
     await prompt.press("Enter");
     const card = cards.first();
@@ -209,7 +222,7 @@ try {
     assert.equal((await localStorageText()).includes(FAKE_KEY), false, "API キーが localStorage に保存されています");
     await page.reload();
     await page.locator(".skill-list").getByText("verify-skill").waitFor();
-    await page.locator(".model-meta", { hasText: "gpt-4.1-mini" }).waitFor();
+    assert.equal(await page.getByLabel("使用モデル").inputValue(), "gpt-4.1-mini");
     const local = await localStorageText();
     assert.ok(local.includes("verify-skill"));
     assert.equal(local.includes(FAKE_KEY), false, "API キーが localStorage に保存されています");
