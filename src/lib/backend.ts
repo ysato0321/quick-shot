@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { skillSystemPrompt } from "./skill";
+import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
 import { defaultSettings, type Settings, type ShotRequest, type ShotResult } from "./types";
 
 const STORAGE_KEY = "quick-shot-settings";
@@ -10,11 +11,11 @@ export function isTauri(): boolean {
 
 export async function loadSettings(): Promise<Settings> {
   if (isTauri()) {
-    return invoke<Settings>("load_settings");
+    return normalizeSettings(await invoke<Settings>("load_settings"));
   }
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) return defaultSettings();
-  return { ...defaultSettings(), ...JSON.parse(raw) } as Settings;
+  return normalizeSettings(JSON.parse(raw));
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
@@ -25,11 +26,39 @@ export async function saveSettings(settings: Settings): Promise<void> {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
 }
 
+export async function listModels(baseUrl: string, apiKey: string): Promise<string[]> {
+  if (isTauri()) {
+    return invoke<string[]>("list_models", { baseUrl, apiKey });
+  }
+  return listModelsInBrowser(baseUrl, apiKey);
+}
+
 export async function runShot(request: ShotRequest, settings: Settings): Promise<ShotResult> {
   if (isTauri()) {
     return invoke<ShotResult>("run_shot", { request });
   }
   return runShotInBrowser(request, settings);
+}
+
+async function listModelsInBrowser(baseUrl: string, apiKey: string): Promise<string[]> {
+  if (!baseUrl.trim()) throw new Error("Base URL が空です");
+  if (!apiKey.trim()) throw new Error("API キーが空です");
+  const headers: Record<string, string> = {};
+  headers.Authorization = `Bearer ${apiKey.trim()}`;
+  const response = await fetch(modelsUrl(baseUrl), { headers });
+  const body = await response.text();
+  if (!response.ok) {
+    throw new Error(`モデル一覧を取得できません (${response.status})\n${body}`);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    throw new Error("モデル一覧の JSON が不正です");
+  }
+  const models = parseModelsPayload(payload);
+  if (models.length === 0) throw new Error("モデル一覧が空です");
+  return models;
 }
 
 async function runShotInBrowser(request: ShotRequest, settings: Settings): Promise<ShotResult> {

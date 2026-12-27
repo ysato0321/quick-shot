@@ -1,4 +1,5 @@
 mod mcp;
+mod models;
 mod settings;
 mod shot;
 
@@ -22,6 +23,11 @@ async fn run_shot(app: AppHandle, request: ShotRequest) -> Result<ShotResult, St
     shot::run_shot(&settings, request).await
 }
 
+#[tauri::command]
+async fn list_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
+    models::list_models(&base_url, &api_key).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -30,7 +36,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_settings,
             save_settings,
-            run_shot
+            run_shot,
+            list_models
         ])
         .run(tauri::generate_context!())
         .expect("error while running quick-shot");

@@ -1,9 +1,29 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  IconAlert,
+  IconBolt,
+  IconCheck,
+  IconClock,
+  IconCopy,
+  IconDoc,
+  IconPaperclip,
+  IconPlus,
+  IconSend,
+  IconSettings,
+} from "./icons";
 import { filesToAttachments } from "./lib/attachments";
-import { isTauri, loadSettings, runShot, saveSettings } from "./lib/backend";
-import { parseSkillMarkdown } from "./lib/skill";
+import { isTauri, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
+import { apiStatusLabel, resolveTheme } from "./lib/settings";
+import {
+  defaultSettings,
+  MAX_FILES,
+  newId,
+  type AttachmentPayload,
+  type ResultCard,
+  type Settings,
+} from "./lib/types";
 import {
   canCheckForUpdates,
   checkForAppUpdate,
@@ -11,18 +31,18 @@ import {
   installAppUpdate,
   type AppUpdate,
 } from "./lib/updater";
-import {
-  defaultSettings,
-  MAX_FILES,
-  newId,
-  type AttachmentPayload,
-  type McpServer,
-  type ResultCard,
-  type Settings,
-  type Skill,
-} from "./lib/types";
+import SettingsView, { SettingsNav, type SettingsTab } from "./SettingsView";
 
-type SettingsTab = "skills" | "mcp" | "api" | "display";
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+}
+
+function cardTitle(card: ResultCard): string {
+  const line = card.prompt.trim().split("\n")[0] || card.skillName;
+  return line.length > 42 ? `${line.slice(0, 42)}…` : line;
+}
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(defaultSettings());
@@ -35,12 +55,19 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<SettingsTab>("skills");
   const [draft, setDraft] = useState<Settings>(defaultSettings());
-  const [skillPaste, setSkillPaste] = useState("");
+  const [editSkillId, setEditSkillId] = useState("");
+  const [editMcpId, setEditMcpId] = useState("");
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsError, setModelsError] = useState("");
+  const [apiConnected, setApiConnected] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
   const [updateBannerOpen, setUpdateBannerOpen] = useState(false);
   const [updateStatus, setUpdateStatus] = useState("");
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [prefersDark, setPrefersDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
+  );
   const fileInput = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const availableUpdateRef = useRef<AppUpdate | null>(null);
@@ -58,9 +85,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = settings.darkMode ? "dark" : "light";
-    document.documentElement.style.setProperty("--font-size", `${settings.fontSize}px`);
-  }, [settings.darkMode, settings.fontSize]);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setPrefersDark(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  const activeTheme = settingsOpen ? draft.theme : settings.theme;
+  const activeFontSize = settingsOpen ? draft.fontSize : settings.fontSize;
+
+  useEffect(() => {
+    const resolved = resolveTheme(activeTheme, prefersDark);
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.dataset.themePref = activeTheme;
+    document.documentElement.style.colorScheme = activeTheme === "system" ? "light dark" : activeTheme;
+    document.documentElement.style.setProperty("--font-size", `${activeFontSize}px`);
+  }, [activeTheme, activeFontSize, prefersDark]);
 
   useEffect(() => {
     availableUpdateRef.current = availableUpdate;
@@ -142,9 +183,18 @@ export default function App() {
     [settings.skills, selectedSkillId],
   );
 
+  const mcpEnabled = settings.mcpServers.some((server) => server.enabled);
+  const runningCount = cards.filter((card) => card.status === "running").length;
+  const statusSettings = settingsOpen ? draft : settings;
+
   async function persist(next: Settings) {
-    setSettings(next);
-    await saveSettings(next);
+    const normalized = {
+      ...next,
+      fontSize: Math.min(22, Math.max(12, Number(next.fontSize) || 15)),
+    };
+    setSettings(normalized);
+    setDraft(normalized);
+    await saveSettings(normalized);
   }
 
   async function addFiles(list: FileList | File[]) {
@@ -184,6 +234,7 @@ export default function App() {
       toolRounds: 0,
       toolTrace: [],
       request,
+      createdAt: new Date().toISOString(),
     };
     setCards((current) => [card, ...current]);
     setPrompt("");
@@ -246,548 +297,370 @@ export default function App() {
     }
   }
 
-  function openSettings() {
-    setDraft(structuredClone(settings));
-    setSkillPaste("");
-    setTab(settings.skills.length === 0 ? "skills" : "api");
+  function openSettings(nextTab?: SettingsTab) {
+    const next = structuredClone(settings);
+    setDraft(next);
+    setEditSkillId(next.skills[0]?.id ?? "");
+    setEditMcpId(next.mcpServers[0]?.id ?? "");
+    setModelsError("");
+    setTab(nextTab ?? (next.skills.length === 0 ? "skills" : "api"));
     setSettingsOpen(true);
   }
 
   async function saveDraft() {
-    const next = {
-      ...draft,
-      fontSize: Math.min(22, Math.max(12, Number(draft.fontSize) || 15)),
-    };
-    await persist(next);
-    if (!next.skills.some((skill) => skill.id === selectedSkillId)) {
-      setSelectedSkillId(next.skills[0]?.id ?? "");
+    await persist(draft);
+    if (!draft.skills.some((skill) => skill.id === selectedSkillId)) {
+      setSelectedSkillId(draft.skills[0]?.id ?? "");
+    }
+  }
+
+  async function closeSettings() {
+    await persist(draft);
+    if (!draft.skills.some((skill) => skill.id === selectedSkillId)) {
+      setSelectedSkillId(draft.skills[0]?.id ?? "");
     }
     setSettingsOpen(false);
   }
 
-  function registerSkill() {
-    if (!skillPaste.trim()) return;
-    const parsed = parseSkillMarkdown(skillPaste);
-    const skill: Skill = {
-      id: newId(),
-      name: parsed.name,
-      description: parsed.description,
-      model: parsed.model,
-      content: parsed.content,
-    };
-    setDraft((current) => ({ ...current, skills: [...current.skills, skill] }));
-    setSkillPaste("");
-  }
-
-  function updateSkill(id: string, patch: Partial<Skill>) {
-    setDraft((current) => ({
-      ...current,
-      skills: current.skills.map((skill) => (skill.id === id ? { ...skill, ...patch } : skill)),
-    }));
-  }
-
-  function moveSkill(id: string, direction: -1 | 1) {
-    setDraft((current) => {
-      const index = current.skills.findIndex((skill) => skill.id === id);
-      const nextIndex = index + direction;
-      if (index < 0 || nextIndex < 0 || nextIndex >= current.skills.length) return current;
-      const skills = [...current.skills];
-      const [item] = skills.splice(index, 1);
-      skills.splice(nextIndex, 0, item);
-      return { ...current, skills };
-    });
-  }
-
-  function addMcp() {
-    const server: McpServer = {
-      id: newId(),
-      name: "新しい MCP",
-      enabled: true,
-      transport: "stdio",
-      command: "",
-      args: [],
-      env: "",
-      url: "",
-    };
-    setDraft((current) => ({ ...current, mcpServers: [...current.mcpServers, server] }));
-  }
-
-  function updateMcp(id: string, patch: Partial<McpServer>) {
-    setDraft((current) => ({
-      ...current,
-      mcpServers: current.mcpServers.map((server) =>
-        server.id === id ? { ...server, ...patch } : server,
-      ),
-    }));
+  async function fetchModels() {
+    setModelsBusy(true);
+    setModelsError("");
+    try {
+      const models = await listModels(draft.baseUrl, draft.apiKey);
+      setDraft((current) => ({ ...current, availableModels: models }));
+      setApiConnected(true);
+    } catch (err: unknown) {
+      setApiConnected(false);
+      setModelsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setModelsBusy(false);
+    }
   }
 
   if (!ready) {
     return <div className="boot">読み込み中…</div>;
   }
 
+  const doneCards = cards.filter((card) => card.status === "done");
+  const otherCards = cards.filter((card) => card.status !== "done");
+
   return (
     <div className="app">
-      <aside className="rail">
+      <header className="titlebar">
         <div className="brand">
-          <span className="mark">qs</span>
-          <div>
-            <strong>quick-shot</strong>
-            <p>ワンショット実行</p>
-          </div>
+          <span className="mark">
+            <IconBolt size={14} />
+          </span>
+          <strong>QuickShot</strong>
         </div>
-        <div className="rail-head">
-          <span>スキル</span>
-          <button type="button" className="ghost" onClick={openSettings}>
-            管理
-          </button>
-        </div>
-        <div className="skill-list">
-          {settings.skills.length === 0 ? (
-            <p className="empty">設定から SKILL.md を貼り付けて登録します。</p>
-          ) : (
-            settings.skills.map((skill) => (
-              <button
-                key={skill.id}
-                type="button"
-                className={skill.id === selectedSkill?.id ? "skill active" : "skill"}
-                onClick={() => setSelectedSkillId(skill.id)}
-              >
-                <strong>{skill.name}</strong>
-                <span>{skill.model || settings.defaultModel}</span>
-              </button>
-            ))
-          )}
-        </div>
-        <button type="button" className="settings-btn" onClick={openSettings}>
-          設定
-        </button>
-      </aside>
+        <span className="mode-label">{settingsOpen ? "設定" : "ワークスペース"}</span>
+        <span className={apiStatusLabel(statusSettings, apiConnected).includes("未設定") ? "api-status muted-status" : "api-status"}>
+          <i className="status-dot" />
+          {apiStatusLabel(statusSettings, apiConnected)}
+        </span>
+      </header>
 
-      <main className="stage">
-        {!isTauri() && (
-          <div className="banner">ブラウザプレビューです。MCP の自動実行はデスクトップ版で動きます。</div>
-        )}
-        {updateBannerOpen && availableUpdate && (
-          <div className="banner update-banner">
-            <div>
-              <strong>アップデートがあります</strong>
-              <p>
-                {availableUpdate.currentVersion} から {availableUpdate.version} に更新できます。
-              </p>
-              {updateStatus && <p>{updateStatus}</p>}
-            </div>
-            <div className="composer-actions">
-              <button type="button" className="ghost" onClick={() => setUpdateBannerOpen(false)} disabled={updateBusy}>
-                あとで
-              </button>
-              <button type="button" className="primary" onClick={() => void installUpdate()} disabled={updateBusy}>
-                今すぐ更新
-              </button>
-            </div>
-          </div>
-        )}
-        <section
-          className="composer"
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={(event) => {
-            event.preventDefault();
-            void addFiles(event.dataTransfer.files);
-          }}
-        >
-          <div className="composer-head">
-            <div>
-              <h1>{selectedSkill?.name ?? "スキル未選択"}</h1>
-              <p>{selectedSkill?.description || "プロンプトを送ると、結果はカードで残ります。終了すると消えます。"}</p>
-            </div>
-            <div className="composer-actions">
-              <button type="button" className="ghost" onClick={() => void pasteAndSend()}>
-                ペーストして送信
-              </button>
-              <button type="button" className="primary" onClick={() => void send()}>
-                送信
-              </button>
-            </div>
-          </div>
-          <textarea
-            ref={promptRef}
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            onKeyDown={onPromptKey}
-            placeholder={
-              settings.sendKey === "enter"
-                ? "入力して Enter で送信。Shift+Enter で改行。"
-                : "入力して Ctrl/⌘+Enter で送信。"
-            }
-          />
-          <div className="attach-row">
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              hidden
-              onChange={(event) => {
-                if (event.target.files) void addFiles(event.target.files);
-                event.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => fileInput.current?.click()}
-              disabled={attachments.length >= MAX_FILES}
-            >
-              ファイルを添付
-            </button>
-            <span className="hint">最大5ファイル、各10MB。テキストは本文へ、画像は base64 で送ります。</span>
-          </div>
-          {attachments.length > 0 && (
-            <ul className="chips">
-              {attachments.map((file, index) => (
-                <li key={`${file.name}-${index}`}>
-                  {file.name}
-                  <button
-                    type="button"
-                    onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {attachError && <p className="error-line">{attachError}</p>}
-        </section>
-
-        <section className="cards">
-          {cards.length === 0 ? (
-            <div className="empty-cards">まだ実行結果はありません。同時に複数送れます。</div>
+      <div className="shell">
+        <aside className="rail">
+          {settingsOpen ? (
+            <SettingsNav tab={tab} setTab={setTab} onBack={() => void closeSettings()} />
           ) : (
-            cards.map((card) => (
-              <article key={card.id} className={`card ${card.status}`}>
-                <header>
-                  <div className="card-title">
-                    <strong>{card.skillName}</strong>
-                    <span>
-                      {card.status === "running"
-                        ? "実行中"
-                        : card.status === "error"
-                          ? "エラー"
-                          : card.model}
-                    </span>
-                  </div>
-                  <div className="card-actions">
-                    {card.status === "done" && (
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() => void navigator.clipboard.writeText(card.content)}
-                      >
-                        コピー
-                      </button>
-                    )}
-                    {card.status === "error" && (
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => void executeCard(card.id, card.request, card.skillName)}
-                      >
-                        再試行
-                      </button>
-                    )}
-                  </div>
-                </header>
-                {card.prompt && <p className="card-prompt">{card.prompt}</p>}
-                {card.status === "running" && <p className="muted">応答を待っています…</p>}
-                {card.status === "error" && <pre className="error-box">{card.error}</pre>}
-                {card.status === "done" && (
-                  <div className="markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{card.content || "（空の応答）"}</ReactMarkdown>
-                  </div>
+            <>
+              <div className="rail-head">
+                <span>SKILLS</span>
+                <button type="button" className="icon-btn" onClick={() => openSettings("skills")} aria-label="スキルを管理">
+                  <IconPlus size={16} />
+                </button>
+              </div>
+              <div className="skill-list">
+                {settings.skills.length === 0 ? (
+                  <p className="empty">設定から SKILL.md を貼り付けて登録します。</p>
+                ) : (
+                  settings.skills.map((skill) => (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      className={skill.id === selectedSkill?.id ? "skill active" : "skill"}
+                      onClick={() => setSelectedSkillId(skill.id)}
+                    >
+                      <IconDoc size={16} />
+                      <span>
+                        <strong>{skill.name}</strong>
+                        <small>{skill.model || settings.defaultModel}</small>
+                      </span>
+                      {skill.id === selectedSkill?.id && <i className="dot" />}
+                    </button>
+                  ))
                 )}
-                {card.toolTrace.length > 0 && (
-                  <details>
-                    <summary>ツール実行 {card.toolRounds} ラウンド</summary>
-                    <ul>
-                      {card.toolTrace.map((line, index) => (
-                        <li key={`${card.id}-trace-${index}`}>{line}</li>
+              </div>
+              <button type="button" className="settings-btn" onClick={() => openSettings()}>
+                <IconSettings size={16} /> 設定
+              </button>
+            </>
+          )}
+        </aside>
+
+        <main className="stage">
+          {!isTauri() && (
+            <div className="banner">ブラウザプレビューです。MCP の自動実行はデスクトップ版で動きます。</div>
+          )}
+          {updateBannerOpen && availableUpdate && (
+            <div className="banner update-banner">
+              <div>
+                <strong>アップデートがあります</strong>
+                <p>
+                  {availableUpdate.currentVersion} から {availableUpdate.version} に更新できます。
+                </p>
+                {updateStatus && <p>{updateStatus}</p>}
+              </div>
+              <div className="composer-actions">
+                <button type="button" className="ghost" onClick={() => setUpdateBannerOpen(false)} disabled={updateBusy}>
+                  あとで
+                </button>
+                <button type="button" className="primary" onClick={() => void installUpdate()} disabled={updateBusy}>
+                  今すぐ更新
+                </button>
+              </div>
+            </div>
+          )}
+
+          {settingsOpen ? (
+            <SettingsView
+              draft={draft}
+              setDraft={setDraft}
+              tab={tab}
+              selectedSkillId={editSkillId}
+              setSelectedSkillId={setEditSkillId}
+              selectedMcpId={editMcpId}
+              setSelectedMcpId={setEditMcpId}
+              modelsBusy={modelsBusy}
+              modelsError={modelsError}
+              apiConnected={apiConnected}
+              appVersion={appVersion}
+              availableUpdate={availableUpdate}
+              updateStatus={updateStatus}
+              updateBusy={updateBusy}
+              onFetchModels={() => void fetchModels()}
+              onSave={() => void saveDraft()}
+              onCheckUpdates={() => void checkUpdates(true)}
+              onInstallUpdate={() => void installUpdate()}
+            />
+          ) : (
+            <>
+              <section
+                className="composer"
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void addFiles(event.dataTransfer.files);
+                }}
+              >
+                <div className="composer-head">
+                  <div>
+                    <h1>新しいリクエスト</h1>
+                    <p>スキルを選び、1回の送信で結果を受け取る。</p>
+                  </div>
+                  <span className="mode-pill">
+                    <IconBolt size={12} /> ONE-SHOT MODE
+                  </span>
+                </div>
+
+                <div className="composer-card">
+                  <div className="composer-toolbar">
+                    <label className="skill-picker">
+                      スキル
+                      <span className="picker-control">
+                        <IconDoc size={14} />
+                        <select
+                          value={selectedSkill?.id ?? ""}
+                          onChange={(event) => setSelectedSkillId(event.target.value)}
+                          disabled={settings.skills.length === 0}
+                        >
+                          {settings.skills.length === 0 && <option value="">未登録</option>}
+                          {settings.skills.map((skill) => (
+                            <option key={skill.id} value={skill.id}>
+                              {skill.name}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                    </label>
+                    <p className="model-meta">
+                      MODEL {selectedSkill?.model || settings.defaultModel}
+                      {mcpEnabled ? "  MCP 自動処理" : ""}
+                    </p>
+                  </div>
+                  <textarea
+                    ref={promptRef}
+                    value={prompt}
+                    onChange={(event) => setPrompt(event.target.value)}
+                    onKeyDown={onPromptKey}
+                    placeholder={
+                      settings.sendKey === "enter"
+                        ? "入力して Enter で送信。Shift+Enter で改行。"
+                        : "入力して Ctrl/⌘+Enter で送信。"
+                    }
+                  />
+                  {attachments.length > 0 && (
+                    <ul className="chips">
+                      {attachments.map((file, index) => (
+                        <li key={`${file.name}-${index}`}>
+                          <IconDoc size={14} />
+                          {file.name}
+                          <small>{Math.max(1, Math.round(file.size / 1024))} KB</small>
+                          <button
+                            type="button"
+                            onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}
+                          >
+                            ×
+                          </button>
+                        </li>
                       ))}
                     </ul>
-                  </details>
-                )}
-              </article>
-            ))
-          )}
-        </section>
-      </main>
-
-      {settingsOpen && (
-        <div className="overlay" onClick={() => setSettingsOpen(false)}>
-          <div className="sheet" onClick={(event) => event.stopPropagation()}>
-            <header>
-              <h2>設定</h2>
-              <button type="button" className="ghost" onClick={() => setSettingsOpen(false)}>
-                閉じる
-              </button>
-            </header>
-            <nav>
-              {(
-                [
-                  ["skills", "スキル"],
-                  ["mcp", "MCP"],
-                  ["api", "API"],
-                  ["display", "表示"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={tab === id ? "active" : ""}
-                  onClick={() => setTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
-
-            {tab === "skills" && (
-              <div className="panel">
-                <label>
-                  SKILL.md を貼り付け
-                  <textarea
-                    value={skillPaste}
-                    onChange={(event) => setSkillPaste(event.target.value)}
-                    placeholder="---&#10;name: example&#10;---&#10;&#10;スキル本文"
-                  />
-                </label>
-                <button type="button" className="primary" onClick={registerSkill}>
-                  登録
-                </button>
-                <div className="stack">
-                  {draft.skills.map((skill, index) => (
-                    <div key={skill.id} className="edit-card">
-                      <div className="row">
-                        <input
-                          value={skill.name}
-                          onChange={(event) => updateSkill(skill.id, { name: event.target.value })}
-                        />
-                        <input
-                          value={skill.model}
-                          placeholder={`モデル（空なら ${draft.defaultModel}）`}
-                          onChange={(event) => updateSkill(skill.id, { model: event.target.value })}
-                        />
-                      </div>
-                      <textarea
-                        value={skill.content}
-                        onChange={(event) => updateSkill(skill.id, { content: event.target.value })}
-                      />
-                      <div className="row">
-                        <button type="button" className="ghost" onClick={() => moveSkill(skill.id, -1)} disabled={index === 0}>
-                          上へ
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost"
-                          onClick={() => moveSkill(skill.id, 1)}
-                          disabled={index === draft.skills.length - 1}
-                        >
-                          下へ
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost danger"
-                          onClick={() =>
-                            setDraft((current) => ({
-                              ...current,
-                              skills: current.skills.filter((item) => item.id !== skill.id),
-                            }))
-                          }
-                        >
-                          削除
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {tab === "mcp" && (
-              <div className="panel">
-                <p className="hint">有効な MCP のツールは、送信時に最大5ラウンドまで自動で呼びます。</p>
-                <button type="button" className="primary" onClick={addMcp}>
-                  MCP を追加
-                </button>
-                <div className="stack">
-                  {draft.mcpServers.map((server) => (
-                    <div key={server.id} className="edit-card">
-                      <div className="row">
-                        <input
-                          value={server.name}
-                          onChange={(event) => updateMcp(server.id, { name: event.target.value })}
-                        />
-                        <label className="check">
-                          <input
-                            type="checkbox"
-                            checked={server.enabled}
-                            onChange={(event) => updateMcp(server.id, { enabled: event.target.checked })}
-                          />
-                          有効
-                        </label>
-                      </div>
-                      <select
-                        value={server.transport}
-                        onChange={(event) =>
-                          updateMcp(server.id, { transport: event.target.value as McpServer["transport"] })
-                        }
-                      >
-                        <option value="stdio">stdio</option>
-                        <option value="http">HTTP</option>
-                      </select>
-                      {server.transport === "stdio" ? (
-                        <>
-                          <input
-                            value={server.command}
-                            placeholder="コマンド 例: npx"
-                            onChange={(event) => updateMcp(server.id, { command: event.target.value })}
-                          />
-                          <input
-                            value={server.args.join(" ")}
-                            placeholder="引数を空白区切りで"
-                            onChange={(event) =>
-                              updateMcp(server.id, {
-                                args: event.target.value.split(/\s+/).filter(Boolean),
-                              })
-                            }
-                          />
-                          <textarea
-                            value={server.env}
-                            placeholder="環境変数 KEY=VALUE を1行ずつ"
-                            onChange={(event) => updateMcp(server.id, { env: event.target.value })}
-                          />
-                        </>
-                      ) : (
-                        <input
-                          value={server.url}
-                          placeholder="https://example.com/mcp"
-                          onChange={(event) => updateMcp(server.id, { url: event.target.value })}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        className="ghost danger"
-                        onClick={() =>
-                          setDraft((current) => ({
-                            ...current,
-                            mcpServers: current.mcpServers.filter((item) => item.id !== server.id),
-                          }))
-                        }
-                      >
-                        削除
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {tab === "api" && (
-              <div className="panel">
-                <label>
-                  API キー
-                  <input
-                    type="password"
-                    value={draft.apiKey}
-                    onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
-                  />
-                </label>
-                <label>
-                  Base URL
-                  <input
-                    value={draft.baseUrl}
-                    onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
-                  />
-                </label>
-                <label>
-                  デフォルトモデル
-                  <input
-                    value={draft.defaultModel}
-                    onChange={(event) => setDraft({ ...draft, defaultModel: event.target.value })}
-                  />
-                </label>
-                <label>
-                  送信キー
-                  <select
-                    value={draft.sendKey}
-                    onChange={(event) =>
-                      setDraft({ ...draft, sendKey: event.target.value as Settings["sendKey"] })
-                    }
-                  >
-                    <option value="enter">Enter で送信</option>
-                    <option value="mod-enter">Ctrl/⌘+Enter で送信</option>
-                  </select>
-                </label>
-              </div>
-            )}
-
-            {tab === "display" && (
-              <div className="panel">
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={draft.darkMode}
-                    onChange={(event) => setDraft({ ...draft, darkMode: event.target.checked })}
-                  />
-                  ダークモード
-                </label>
-                <label>
-                  フォントサイズ {draft.fontSize}px
-                  <input
-                    type="range"
-                    min={12}
-                    max={22}
-                    value={draft.fontSize}
-                    onChange={(event) => setDraft({ ...draft, fontSize: Number(event.target.value) })}
-                  />
-                </label>
-                <div className="update-settings">
-                  <p className="hint">
-                    {canCheckForUpdates()
-                      ? `現在のバージョン ${appVersion || "確認中"}`
-                      : "自動更新はデスクトップ版でのみ使えます"}
-                  </p>
-                  {updateStatus && <p className="hint">{updateStatus}</p>}
-                  <div className="row">
+                  )}
+                  <div className="attach-row">
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={(event) => {
+                        if (event.target.files) void addFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
                     <button
                       type="button"
-                      className="ghost"
-                      onClick={() => void checkUpdates(true)}
-                      disabled={updateBusy || !canCheckForUpdates()}
+                      className="ghost attach-btn"
+                      onClick={() => fileInput.current?.click()}
+                      disabled={attachments.length >= MAX_FILES}
                     >
-                      更新を確認
+                      <IconPaperclip size={14} /> 添付
                     </button>
-                    {availableUpdate && (
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => void installUpdate()}
-                        disabled={updateBusy}
-                      >
-                        {availableUpdate.version} に更新
+                    <span className="hint">テキスト・画像 / 最大5ファイル・10 MBまで</span>
+                    <div className="composer-actions">
+                      <button type="button" className="ghost" onClick={() => void pasteAndSend()}>
+                        <IconCopy size={14} /> ペーストして送信
                       </button>
-                    )}
+                      <button type="button" className="primary" onClick={() => void send()}>
+                        <IconSend size={14} /> 送信
+                        <kbd>{settings.sendKey === "enter" ? "Enter" : "Ctrl+Enter"}</kbd>
+                      </button>
+                    </div>
                   </div>
+                  {attachError && <p className="error-line">{attachError}</p>}
                 </div>
-              </div>
-            )}
+              </section>
 
-            <footer>
-              <button type="button" className="primary" onClick={() => void saveDraft()}>
-                保存
+              <section className="results">
+                <div className="results-head">
+                  <h2>
+                    結果 <span>{cards.length} 件</span>
+                  </h2>
+                  <p>
+                    {runningCount > 0 && (
+                      <span className="running-label">
+                        <IconClock size={14} /> {runningCount} 件実行中
+                      </span>
+                    )}
+                    終了時に結果を破棄
+                  </p>
+                </div>
+                {cards.length === 0 ? (
+                  <div className="empty-cards">まだ実行結果はありません。同時に複数送れます。</div>
+                ) : (
+                  <div className="cards">
+                    {doneCards[0] && <ResultCardView card={doneCards[0]} featured onRetry={executeCard} />}
+                    <div className="card-grid">
+                      {otherCards.map((card) => (
+                        <ResultCardView key={card.id} card={card} onRetry={executeCard} />
+                      ))}
+                      {doneCards.slice(1).map((card) => (
+                        <ResultCardView key={card.id} card={card} onRetry={executeCard} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function ResultCardView({
+  card,
+  featured,
+  onRetry,
+}: {
+  card: ResultCard;
+  featured?: boolean;
+  onRetry: (id: string, request: ResultCard["request"], skillName: string) => Promise<void>;
+}) {
+  return (
+    <article className={`card ${card.status}${featured ? " featured" : ""}`}>
+      <header>
+        <div className="card-title">
+          <strong>{cardTitle(card)}</strong>
+          <span>
+            {card.skillName} / {card.model} / {formatTime(card.createdAt)}
+          </span>
+        </div>
+        <div className="card-actions">
+          {card.status === "done" && (
+            <>
+              <span className="pill ok">
+                <IconCheck size={12} /> 完了
+              </span>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => void navigator.clipboard.writeText(card.content)}
+              >
+                <IconCopy size={14} /> コピー
               </button>
-            </footer>
-          </div>
+            </>
+          )}
+          {card.status === "running" && (
+            <span className="pill run">
+              <IconClock size={12} /> 実行中
+            </span>
+          )}
+          {card.status === "error" && (
+            <>
+              <span className="pill bad">
+                <IconAlert size={12} /> エラー
+              </span>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => void onRetry(card.id, card.request, card.skillName)}
+              >
+                再試行
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+      {card.status === "running" && <p className="muted">応答を待っています…</p>}
+      {card.status === "error" && <pre className="error-box">{card.error}</pre>}
+      {card.status === "done" && (
+        <div className="markdown">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{card.content || "（空の応答）"}</ReactMarkdown>
         </div>
       )}
-    </div>
+      {card.toolTrace.length > 0 && (
+        <details>
+          <summary>ツール実行 {card.toolRounds} ラウンド</summary>
+          <ul>
+            {card.toolTrace.map((line, index) => (
+              <li key={`${card.id}-trace-${index}`}>{line}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </article>
   );
 }

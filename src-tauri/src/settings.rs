@@ -33,10 +33,15 @@ pub struct Settings {
     pub base_url: String,
     pub default_model: String,
     pub send_key: String,
+    #[serde(default)]
     pub dark_mode: bool,
+    #[serde(default)]
+    pub theme: String,
     pub font_size: u8,
     pub skills: Vec<Skill>,
     pub mcp_servers: Vec<McpServer>,
+    #[serde(default)]
+    pub available_models: Vec<String>,
 }
 
 impl Default for Settings {
@@ -47,9 +52,31 @@ impl Default for Settings {
             default_model: "gpt-4o-mini".into(),
             send_key: "enter".into(),
             dark_mode: false,
+            theme: "system".into(),
             font_size: 15,
             skills: Vec::new(),
             mcp_servers: Vec::new(),
+            available_models: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn normalize(&mut self) {
+        if self.theme != "light" && self.theme != "dark" && self.theme != "system" {
+            self.theme = if self.dark_mode {
+                "dark".into()
+            } else if self.theme.is_empty() {
+                // Old files stored only darkMode. New installs use the Default impl.
+                "light".into()
+            } else {
+                "system".into()
+            };
+        }
+        self.dark_mode = self.theme == "dark";
+        self.font_size = self.font_size.clamp(12, 22);
+        if self.send_key != "mod-enter" {
+            self.send_key = "enter".into();
         }
     }
 }
@@ -69,11 +96,53 @@ pub fn load(app: &AppHandle) -> Result<Settings, String> {
         return Ok(Settings::default());
     }
     let raw = fs::read_to_string(&path).map_err(|e| format!("設定を読めません: {e}"))?;
-    serde_json::from_str(&raw).map_err(|e| format!("設定の形式が不正です: {e}"))
+    let mut settings: Settings =
+        serde_json::from_str(&raw).map_err(|e| format!("設定の形式が不正です: {e}"))?;
+    settings.normalize();
+    Ok(settings)
 }
 
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let path = settings_path(app)?;
-    let raw = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    let mut to_save = settings.clone();
+    to_save.normalize();
+    let raw = serde_json::to_string_pretty(&to_save).map_err(|e| e.to_string())?;
     fs::write(&path, raw).map_err(|e| format!("設定を保存できません: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn migrates_legacy_dark_mode() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+              "apiKey": "",
+              "baseUrl": "https://api.openai.com/v1",
+              "defaultModel": "gpt-4o-mini",
+              "sendKey": "enter",
+              "darkMode": true,
+              "fontSize": 15,
+              "skills": [],
+              "mcpServers": []
+            }"#,
+        )
+        .unwrap();
+        settings.normalize();
+        assert_eq!(settings.theme, "dark");
+        assert!(settings.available_models.is_empty());
+    }
+
+    #[test]
+    fn keeps_explicit_system_theme() {
+        let mut settings = Settings {
+            theme: "system".into(),
+            dark_mode: true,
+            ..Settings::default()
+        };
+        settings.normalize();
+        assert_eq!(settings.theme, "system");
+        assert!(!settings.dark_mode);
+    }
 }
