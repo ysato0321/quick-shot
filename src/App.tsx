@@ -191,7 +191,6 @@ export default function App() {
     [settings.skills, selectedSkillId],
   );
 
-  const mcpEnabled = settings.mcpServers.some((server) => server.enabled);
   const runningCount = cards.filter((card) => card.status === "running").length;
 
   async function persist(next: Settings): Promise<boolean> {
@@ -405,7 +404,6 @@ export default function App() {
                       <IconDoc size={16} />
                       <span>
                         <strong>{skill.name}</strong>
-                        <small>{skill.model || settings.defaultModel}</small>
                       </span>
                       {skill.id === selectedSkill?.id && <i className="dot" />}
                     </button>
@@ -495,10 +493,7 @@ export default function App() {
                         </select>
                       </span>
                     </label>
-                    <p className="model-meta">
-                      MODEL {selectedSkill?.model || settings.defaultModel}
-                      {mcpEnabled ? "  MCP 自動処理" : ""}
-                    </p>
+                    <p className="model-meta">{selectedSkill?.model || settings.defaultModel}</p>
                   </div>
                   <textarea
                     ref={promptRef}

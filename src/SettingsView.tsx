@@ -401,16 +401,11 @@ export default function SettingsView({
                     <IconPlug size={16} />
                     <span>
                       <strong>{server.name}</strong>
-                      <small>{server.transport === "http" ? server.url || "http" : server.command || "stdio"}</small>
                     </span>
                     {server.id === selectedMcp?.id && <i className="dot" />}
                   </button>
                 ))}
               </div>
-              <p className="note">
-                <IconInfo size={14} />
-                許可したツールだけを、送信時にモデルへ渡します。
-              </p>
             </aside>
             {selectedMcp ? (
               <section className="editor-card">
