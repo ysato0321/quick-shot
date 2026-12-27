@@ -1,6 +1,6 @@
 import type { DragDropEvent } from "@tauri-apps/api/webview";
 import { filesToAttachments } from "./attachments.ts";
-import { MAX_FILES, type AttachmentPayload } from "./types.ts";
+import { type AttachmentPayload } from "./types.ts";
 
 export function pathFileName(path: string): string {
   return path.split(/[\\/]/).at(-1) || "file";
@@ -47,15 +47,11 @@ async function readDroppedFiles(paths: string[]): Promise<File[]> {
 /** macOS の WKWebView から DOM に届かないドロップを、Tauri のパスから添付へ変換する。 */
 export async function droppedPathAttachments(
   paths: string[],
-  already: number,
+  existing: AttachmentPayload[],
 ): Promise<{ attachments: AttachmentPayload[]; error?: string }> {
-  if (already + paths.length > MAX_FILES) {
-    return { attachments: [], error: "添付は最大5ファイルです" };
-  }
-
   try {
     const files = await readDroppedFiles(paths);
-    return await filesToAttachments(files, already);
+    return await filesToAttachments(files, existing);
   } catch {
     return { attachments: [], error: "ドロップしたファイルを添付できません" };
   }

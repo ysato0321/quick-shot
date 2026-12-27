@@ -1,3 +1,4 @@
+import { validateAttachments } from "./attachmentLimits.ts";
 import { MAX_FILE_BYTES, MAX_FILES, type AttachmentPayload } from "./types.ts";
 
 const TEXT_EXT = new Set([
@@ -57,19 +58,19 @@ function readAsBase64(file: File): Promise<string> {
 
 export async function filesToAttachments(
   incoming: File[],
-  already: number,
+  existing: AttachmentPayload[],
 ): Promise<{ attachments: AttachmentPayload[]; error?: string }> {
-  if (already + incoming.length > MAX_FILES) {
-    return { attachments: [], error: "添付は最大5ファイルです" };
+  if (existing.length + incoming.length > MAX_FILES) {
+    return { attachments: [], error: "添付は最大10ファイルです" };
   }
 
-  const attachments: AttachmentPayload[] = [];
+  const additions: AttachmentPayload[] = [];
   for (const file of incoming) {
     if (file.size > MAX_FILE_BYTES) {
       return { attachments: [], error: `「${file.name}」は 10MB を超えています` };
     }
     if (isImage(file)) {
-      attachments.push({
+      additions.push({
         name: file.name,
         mime: file.type || "image/png",
         size: file.size,
@@ -78,7 +79,7 @@ export async function filesToAttachments(
       continue;
     }
     if (looksLikeText(file)) {
-      attachments.push({
+      additions.push({
         name: file.name,
         mime: file.type || "text/plain",
         size: file.size,
@@ -91,7 +92,7 @@ export async function filesToAttachments(
       if (text.includes("\u0000")) {
         return { attachments: [], error: `「${file.name}」はテキストでも画像でもありません` };
       }
-      attachments.push({
+      additions.push({
         name: file.name,
         mime: file.type || "text/plain",
         size: file.size,
@@ -101,5 +102,6 @@ export async function filesToAttachments(
       return { attachments: [], error: `「${file.name}」を添付できません` };
     }
   }
-  return { attachments };
+  const error = validateAttachments([...existing, ...additions]);
+  return error ? { attachments: [], error } : { attachments: additions };
 }

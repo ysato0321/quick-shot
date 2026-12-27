@@ -1,6 +1,7 @@
 import {
   MAX_FILE_BYTES,
   MAX_FILES,
+  MAX_TOTAL_ATTACHMENT_BYTES,
   type AttachmentPayload,
 } from "./types.ts";
 
@@ -33,10 +34,17 @@ function isStandardBase64(b64: string): boolean {
   return true;
 }
 
+export function attachmentByteLength(file: AttachmentPayload): number {
+  if (file.text !== undefined) return utf8ByteLength(file.text);
+  if (file.imageBase64 !== undefined) return decodedBase64Length(file.imageBase64);
+  return 0;
+}
+
 export function validateAttachments(attachments: AttachmentPayload[]): string | undefined {
   if (attachments.length > MAX_FILES) {
-    return "添付は最大5ファイルです";
+    return "添付は最大10ファイルです";
   }
+  let totalBytes = 0;
   for (const file of attachments) {
     if (file.text !== undefined && utf8ByteLength(file.text) > MAX_FILE_BYTES) {
       return `「${file.name}」は 10MB を超えています`;
@@ -45,8 +53,17 @@ export function validateAttachments(attachments: AttachmentPayload[]): string | 
       const error = validateImageBase64(file.name, file.imageBase64);
       if (error) return error;
     }
+    totalBytes += attachmentByteLength(file);
+    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      return "添付の合計は 100MB までです";
+    }
   }
   return undefined;
+}
+
+function decodedBase64Length(b64: string): number {
+  const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  return (b64.length / 4) * 3 - padding;
 }
 
 function validateImageBase64(name: string, b64: string): string | undefined {

@@ -14,6 +14,7 @@ import {
 } from "./icons";
 import { filesToAttachments } from "./lib/attachments";
 import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
+import { validateAttachments } from "./lib/attachmentLimits";
 import { droppedPathAttachments, droppedPaths } from "./lib/drag-drop-paths";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { settingsEndpointError } from "./lib/endpoint-url";
@@ -265,7 +266,7 @@ export default function App() {
   async function addFiles(list: FileList | File[]) {
     const files = Array.from(list);
     if (files.length === 0) return;
-    const result = await filesToAttachments(files, attachmentsRef.current.length);
+    const result = await filesToAttachments(files, attachmentsRef.current);
     if (result.error) {
       setAttachError(result.error);
       return;
@@ -275,7 +276,7 @@ export default function App() {
   }
 
   async function addDroppedPaths(paths: string[]) {
-    const result = await droppedPathAttachments(paths, attachmentsRef.current.length);
+    const result = await droppedPathAttachments(paths, attachmentsRef.current);
     if (result.error) {
       setAttachError(result.error);
       return;
@@ -304,6 +305,11 @@ export default function App() {
     const inputError = shotInputError(selectedSkill.content, request);
     if (inputError) {
       setAttachError(inputError);
+      return;
+    }
+    const attachmentError = validateAttachments(nextAttachments);
+    if (attachmentError) {
+      setAttachError(attachmentError);
       return;
     }
     void persist(nextSettings);
@@ -651,7 +657,7 @@ export default function App() {
                     >
                       <IconPaperclip size={14} /> 添付
                     </button>
-                    <span className="hint">ファイルをドロップ / テキスト・画像・最大5ファイル・10 MBまで</span>
+                    <span className="hint">ファイルをドロップ / テキスト・画像・最大10ファイル・合計100 MBまで</span>
                     <div className="composer-actions">
                       <button type="button" className="ghost" onClick={() => void pasteAndSend()}>
                         <IconCopy size={14} /> ペーストして送信
