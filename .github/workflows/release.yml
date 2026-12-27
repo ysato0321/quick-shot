@@ -162,16 +162,44 @@ jobs:
       - name: Install Tauri CLI
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # publish はビルド直後に公開するので、鍵の不一致はここで止める
+      # 鍵の不一致は、時間のかかるビルドの前に止める
       - name: Match updater signing key to public key
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node scripts/check-updater-key.mjs
 
+  # 両 OS のジョブが別々に下書きを作らないよう、先に1つだけ用意する
+  draft:
+    name: Prepare draft release
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Create or reuse the draft release
+        id: draft
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: node scripts/release-draft.mjs create
+
   publish:
     name: Build ${{ matrix.name }}
-    needs: prepare
+    needs: [prepare, draft]
     permissions:
       contents: write
     strategy:
@@ -252,7 +280,7 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `body<<${end}\n${body}\n${end}\n`);
           EOF
 
-      - name: Build and publish installers
+      - name: Build and upload installers
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -264,10 +292,11 @@ jobs:
           APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
           APPLE_API_PRIVATE_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_PRIVATE_KEY || '' }}
         with:
+          releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: QuickShot ${{ needs.prepare.outputs.tag }}
           releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
@@ -307,3 +336,29 @@ jobs:
             fi
             echo "OK: $(basename "${setups[0]}") + $(basename "${sigs[0]}")"
           fi
+
+  # どちらかのビルドが失敗したら動かない。下書きは残り、同じタグで再実行すると使い回す
+  finish:
+    name: Publish release
+    needs: [prepare, draft, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Verify every file and publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+        run: node scripts/release-draft.mjs publish
