@@ -38,13 +38,13 @@ Playwright は `package.json` に入れていません。手元に無いとき�
 
 ## ビルド番号
 
-macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。リリースの準備で `npm run bump:bundle` を実行すると、この値が 1 増えます。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
+macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。PR ごとに `npm run bump:bundle` を1回実行し、この値を 1 増やします。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
 
 ## 自動検査
 
 検査は `scripts/check.sh` にまとめています。CI と、Claude Code の Stop フック（`.claude/hooks/stop-check.mjs`）が同じスクリプトを呼びます。Stop フックは、`main` から変更があるときだけ動きます。検査が失敗すると結果を Claude に戻して修正を続けさせ、3回戻しても通らなければ、その旨を表示して終了します。
 
-`.claude/settings.json` の deny ルールは、エージェントによるマージ、タグの push、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。コマンドの書き方によってはすり抜けるので、`main` の保護は GitHub 側の設定で行います。
+`.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージと、リリース用のタグの push はエージェントが行います。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
 
 ## アプリ名と識別子
 
