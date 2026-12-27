@@ -9,6 +9,7 @@ dist
 dist-ssr
 src-tauri/target
 src-tauri/gen
+verification/mcp-tool-names/target
 
 # Editor
 .vscode/*
