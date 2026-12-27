@@ -367,9 +367,25 @@ button:disabled {
   gap: 6px;
 }
 
-.skill-picker {
+.skill-picker,
+.model-picker {
   flex-direction: row;
   align-items: center;
+  gap: 6px;
+}
+
+.model-picker {
+  color: var(--muted);
+  max-width: 100%;
+}
+
+.model-picker .picker-control {
+  min-width: 0;
+}
+
+.model-picker select {
+  max-width: 240px;
+  text-overflow: ellipsis;
 }
 
 .picker-control {
@@ -395,6 +411,16 @@ button:disabled {
 
 .composer-actions {
   margin-left: auto;
+}
+
+.composer-toolbar {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 700px) {
+  .composer-toolbar {
+    align-items: flex-start;
+  }
 }
 
 .primary kbd {

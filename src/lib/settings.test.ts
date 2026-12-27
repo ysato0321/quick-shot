@@ -45,6 +45,7 @@ test("parses model ids from OpenAI-compatible payloads", () => {
 test("keeps the current model selectable even if it is missing from the fetched list", () => {
   assert.deepEqual(modelSelectOptions(["gpt-4o"], "custom-model"), ["custom-model", "gpt-4o"]);
   assert.deepEqual(modelSelectOptions(["gpt-4o"], "gpt-4o"), ["gpt-4o"]);
+  assert.deepEqual(modelSelectOptions([], "default-model"), ["default-model"]);
 });
 
 test("migrates the old darkMode flag and defaults new installs to system theme", () => {

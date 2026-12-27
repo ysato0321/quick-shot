@@ -87,7 +87,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
   if (attachmentError) throw new Error(attachmentError);
   const skill = settings.skills.find((item) => item.id === request.skillId);
   if (!skill) throw new Error("スキルが見つかりません");
-  const model = skill.model.trim() || settings.defaultModel.trim();
+  const model = request.model.trim() || skill.model.trim() || settings.defaultModel.trim();
   if (!settings.baseUrl.trim()) throw new Error("Base URL が空です");
   assertBrowserEndpoint(settings.baseUrl);
   if (!model) throw new Error("モデルが指定されていません");

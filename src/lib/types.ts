@@ -52,6 +52,7 @@ export type ShotRequest = {
   skillId: string;
   prompt: string;
   attachments: AttachmentPayload[];
+  model: string;
 };
 
 export type ShotResult = {
