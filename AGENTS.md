@@ -6,7 +6,8 @@ quick-shot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスク�
 
 - フロントエンド: `src/`
 - Rust 側: `src-tauri/`
-- 開発の入口: `README.md`
+- 利用者と開発参加者向け: `README.md`
+- 開発メモ: `docs/devnote.md`
 
 配布物のビルドはこのリポジトリの CI では行わない。フロントエンドの型チェックと Vite ビルドまでが `npm run build` の範囲。
 
@@ -63,3 +64,14 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - `src-tauri/tauri.conf.json` の `version`
 
 バージョンを上げる指示があったら、3か所を揃えてからビルドし、作業ブランチにコミットして PR を開く。バージョンアップのみの変更でも同様に3か所を揃える。指示がない限りバージョンは上げない。
+
+## リリース
+
+指示がない限りリリースしない。リリースするときは次に従う。
+
+- `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` のバージョンを揃える。揃え方は「バージョン管理」を参照する。バージョン変更は作業ブランチにコミットし、PR を開く。マージは人間が行う。
+- マージ後、`v0.1.0` のように `v` とバージョンを付けたタグを push する。タグは3か所のバージョンと一致させる。
+- GitHub Actions の Release ワークフローが Windows と macOS のインストーラーをビルドし、同じ名前の GitHub Release に載せる。
+- タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。
+- インストール済みアプリは、同じ GitHub Release の `latest.json` と署名付き成果物を使って自動更新する。
+- Release ワークフローは GitHub Actions の secret `TAURI_SIGNING_PRIVATE_KEY` と `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を使う。どちらかが無いと、不足している secret 名を出して失敗する。秘密鍵とパスワードはリポジトリに入れない。
