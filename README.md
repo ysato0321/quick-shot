@@ -41,3 +41,7 @@ npm run dev
 ```bash
 npm test
 ```
+
+## リリース
+
+`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` のバージョンを揃えたうえで、`v0.1.0` のように `v` とバージョンを付けたタグを push します。GitHub Actions が Windows と macOS のインストーラーをビルドし、同じ名前の GitHub Release に載せます。成果物はリポジトリの Releases ページに出ます。タグを push したあとは、Actions の Release ワークフローから同じタグを指定して手動実行することもできます。
