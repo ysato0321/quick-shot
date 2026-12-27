@@ -84,6 +84,12 @@ Release ワークフローでは npm と Rust のキャッシュを使いませ�
 
 タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu です。PR の CI は `src-tauri` の形式確認、Clippy、テストと、MCP ツール名の検証スクリプトも回します。
 
+## リリースを公開する条件
+
+Release ワークフローは、先に下書きの Release を1つ作り、両 OS のジョブがそこへファイルを載せます。最後の `Publish release` ジョブが、全ファイルがあること、`latest.json` が両 OS の今のファイルを指していること、署名をアプリの公開鍵で検証できることを確かめてから公開します。どこかで失敗すると下書きのまま残り、利用者には見えません。直したあと、同じタグで Release ワークフローを手動実行してください。
+
+配布するファイルの種類や名前を変えるときは、`scripts/release-draft.mjs` の一覧も変えます。
+
 ## macOS の署名と公証
 
 Release ワークフローの macOS ビルドは、`tauri-action` から `scripts/build-macos-release.mjs` を呼びます。このスクリプトは公証サービスの認証を確かめ、Developer ID G2 の中間証明書（`scripts/DeveloperIDG2CA.pem`、公開されている証明書）をキーチェーンに入れてから `tauri build` を実行します。ビルド後に `codesign` と `xcrun stapler validate` で署名と公証チケットを確かめ、通らなければ公開しません。
@@ -125,7 +131,7 @@ secret を更新してもリリースは始まりません。次にバージョ�
 次のリリースでは、次を確認します。
 
 - Release ワークフローの `Build macOS Apple Silicon` ジョブが成功していること。
-- `Build and publish installers` のログに `Signing with identity "Developer ID Application: ..."`、`Notarizing Finished with status Accepted`、`is signed with Developer ID and notarized.` が出ていること。
+- `Build and upload installers` のログに `Signing with identity "Developer ID Application: ..."`、`Notarizing Finished with status Accepted`、`is signed with Developer ID and notarized.` が出ていること。
 - GitHub Release に `latest.json` と `QuickShot_<バージョン>_aarch64.dmg` があること。
 - 新しい証明書で署名されていること。新旧の証明書は名前が同じなので、ログの名前だけでは区別できません。DMG から取り出した `QuickShot.app` について、Mac の一時フォルダで次を実行し、表示された期限が新しい証明書と一致することを確かめます。
 
