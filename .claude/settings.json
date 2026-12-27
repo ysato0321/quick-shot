@@ -8,7 +8,7 @@
       "Edit(/.claude/settings.json)",
       "Edit(/.claude/settings.local.json)",
       "Edit(/.claude/hooks/**)",
-      "Edit(/scripts/check.sh)",
+      "Edit(/scripts/check.sh)"
     ]
   },
   "hooks": {
