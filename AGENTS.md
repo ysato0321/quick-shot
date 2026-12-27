@@ -40,6 +40,8 @@ GitHub Actions の `.github/workflows/ci.yml` は、プルリクエストと `ma
 
 Claude Code では、作業を終えるときに Stop フックが `./scripts/check.sh` を実行する。失敗したら原因を直す。`scripts/check.sh`、`.claude/hooks/`、`.claude/settings.json` の編集は deny ルールで止めてあるので、変更が必要なら人間に頼む。
 
+画面に関わる変更をしたら、`node scripts/verify-ui.mjs` で実際に操作して確かめる。手順は `.claude/skills/verify/SKILL.md` にある。
+
 エディタ側が `CARGO_TARGET_DIR` を一時ディレクトリに設定している場合がある。`cargo` や `npm run tauri build` をエージェント内で実行するときは `env -u CARGO_TARGET_DIR` を付け、成果物が `src-tauri/target` に出るようにする。
 
 `npm run tauri build` はデスクトップ配布物を作る。CI の必須チェックではない。Linux の開発環境では WebKitGTK などが無いことがあり、その場合 `./scripts/check.sh` は `src-tauri` の検査を省略して SKIP と表示する。Rust を変更していたら CI の結果を確認する。

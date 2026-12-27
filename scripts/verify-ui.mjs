@@ -1,0 +1,211 @@
+// ブラウザプレビューを実際に操作し、登録から送信、応答表示までを確かめる。
+// 使い方: node scripts/verify-ui.mjs [スクリーンショットの保存先]
+// 外部の API には接続しない。scripts/mock-openai.mjs を空きポートで起動して使う。
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const FAKE_KEY = "verify-ui-dummy-key";
+
+function loadPlaywright() {
+  try {
+    return createRequire(import.meta.url)("playwright");
+  } catch {
+    console.error(
+      "Playwright が見つかりません。次を実行してください（package.json は変わりません）:\n" +
+        "  npm install --no-save playwright\n  npx playwright install chromium",
+    );
+    process.exit(2);
+  }
+}
+
+function freePort() {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
+  });
+}
+
+const children = new Set();
+
+async function start(name, args, env, url) {
+  const child = spawn(process.execPath, args, { cwd: root, env: { ...process.env, ...env } });
+  children.add(child);
+  let log = "";
+  child.stdout.on("data", (chunk) => (log += chunk));
+  child.stderr.on("data", (chunk) => (log += chunk));
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) break;
+    try {
+      if ((await fetch(url)).ok) return child;
+    } catch {
+      // まだ起動していない
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`${name} を起動できません\n${log}`);
+}
+
+async function stop(child) {
+  children.delete(child);
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((done) => child.once("exit", done));
+  child.kill();
+  await exited;
+}
+
+const { chromium } = loadPlaywright();
+const shots = process.argv[2] ? resolve(process.argv[2]) : mkdtempSync(join(tmpdir(), "quick-shot-ui-"));
+mkdirSync(shots, { recursive: true });
+
+const [appPort, apiPort] = [await freePort(), await freePort()];
+const appUrl = `http://127.0.0.1:${appPort}/`;
+const baseUrl = `http://127.0.0.1:${apiPort}/v1`;
+const startMock = () => start("モック API", ["scripts/mock-openai.mjs"], { PORT: String(apiPort) }, `${baseUrl}/models`);
+
+let browser;
+let page;
+let count = 0;
+let current = "起動";
+const pageErrors = [];
+
+async function step(name, run) {
+  current = name;
+  await run();
+  count += 1;
+  const file = join(shots, String(count).padStart(2, "0"));
+  await page.screenshot({ path: `${file}.png`, fullPage: true });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: `${file}-dark.png`, fullPage: true });
+  await page.emulateMedia({ colorScheme: "light" });
+  console.log(`ok ${count} - ${name}`);
+}
+
+try {
+  let mock;
+  [mock] = await Promise.all([
+    startMock(),
+    start("Vite", ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", String(appPort)], {}, appUrl),
+  ]);
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1280, height: 860 }, locale: "ja-JP" });
+  page.setDefaultTimeout(5_000);
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    // 通信の失敗は、API を止める手順でわざと起こす
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+      pageErrors.push(message.text());
+    }
+  });
+
+  const button = (name) => page.getByRole("button", { name });
+  const sees = (text) => page.getByText(text).first().waitFor();
+  const prompt = page.getByPlaceholder("入力して Enter で送信");
+  const cards = page.locator("article.card");
+
+  await step("スキルが無いときは送信できない", async () => {
+    await page.goto(appUrl);
+    await prompt.fill("まだ送れない");
+    await prompt.press("Enter");
+    await sees("先にスキルを登録してください");
+    assert.equal(await cards.count(), 0);
+  });
+
+  await step("SKILL.md を貼り付けて登録できる", async () => {
+    await button("スキルを管理").click();
+    await button("追加").click();
+    await page.getByLabel("SKILL.md").fill("---\nname: verify-skill\n---\n\nSKILL-BODY-MARKER");
+    await sees("name: verify-skill");
+    await button("保存").click();
+  });
+
+  await step("ループバック以外の HTTP は保存できない", async () => {
+    await button("API と一般").click();
+    await page.getByLabel("Base URL").fill("http://example.com/v1");
+    await button("変更を保存").click();
+    await sees("Base URL: HTTP は localhost");
+  });
+
+  await step("モデル一覧を取得して選べる", async () => {
+    await page.getByLabel("Base URL").fill(baseUrl);
+    await page.locator('input[type="password"]').fill(FAKE_KEY);
+    await page.getByTestId("fetch-models").click();
+    await sees("接続済み");
+    await page.getByTestId("default-model").selectOption("gpt-4.1-mini");
+    await button("変更を保存").click();
+    await button("ワークスペースに戻る").click();
+  });
+
+  await step("Enter で送信し、Markdown の応答が表示される", async () => {
+    await prompt.fill("PROMPT-MARKER");
+    await prompt.press("Enter");
+    const card = cards.first();
+    await card.getByText("完了").waitFor();
+    await card.getByRole("heading", { name: "モック応答" }).waitFor();
+    const text = await card.innerText();
+    for (const expected of ["PROMPT-MARKER", "SKILL-BODY-MARKER", "gpt-4.1-mini"]) {
+      assert.ok(text.includes(expected), `応答に ${expected} がありません`);
+    }
+    assert.equal(text.includes("name: verify-skill"), false, "SKILL.md の前付けが送られています");
+    assert.equal(await prompt.inputValue(), "");
+  });
+
+  await step("テキストの添付がプロンプトに入る", async () => {
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "note.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("ATTACHMENT-MARKER"),
+    });
+    await page.locator(".chips").getByText("note.txt").waitFor();
+    await button(/^送信/).click();
+    await cards.getByText("ATTACHMENT-MARKER").waitFor();
+    assert.equal(await cards.count(), 2);
+  });
+
+  await step("API が落ちているとエラーになり、復旧後に再試行できる", async () => {
+    await stop(mock);
+    await prompt.fill("RETRY-MARKER");
+    await prompt.press("Enter");
+    await page.locator("article.card.error").waitFor();
+    mock = await startMock();
+    await button("再試行").click();
+    await page.locator("article.card.done", { hasText: "RETRY-MARKER" }).waitFor();
+    assert.equal(await page.locator("article.card.error").count(), 0);
+  });
+
+  await step("再読み込みしても設定が残り、API キーは localStorage に無い", async () => {
+    // 起動時に平文のキーを掃除する処理があるので、再読み込みの前にも見る
+    const localStorageText = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
+    assert.equal((await localStorageText()).includes(FAKE_KEY), false, "API キーが localStorage に保存されています");
+    await page.reload();
+    await page.locator(".skill-list").getByText("verify-skill").waitFor();
+    await page.locator(".model-meta", { hasText: "gpt-4.1-mini" }).waitFor();
+    const local = await localStorageText();
+    assert.ok(local.includes("verify-skill"));
+    assert.equal(local.includes(FAKE_KEY), false, "API キーが localStorage に保存されています");
+  });
+
+  current = "ブラウザのエラー";
+  assert.deepEqual(pageErrors, []);
+  console.log(`\n画面の動作確認はすべて通りました（${count} 件）\nスクリーンショット: ${shots}`);
+} catch (error) {
+  process.exitCode = 1;
+  console.error(`\n失敗: ${current}\n${error.stack ?? error}`);
+  if (pageErrors.length > 0) console.error(`ブラウザのエラー:\n${pageErrors.join("\n")}`);
+  await page?.screenshot({ path: join(shots, "failure.png"), fullPage: true }).catch(() => {});
+  console.error(`スクリーンショット: ${shots}`);
+} finally {
+  await browser?.close();
+  await Promise.all([...children].map(stop));
+}
