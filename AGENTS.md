@@ -44,9 +44,9 @@ Node.js 20.19 以降（20.x）または 22.12 以降が必要。CI は Node.js 2
 
 GitHub Actions の `.github/workflows/ci.yml` は、プルリクエストと `main` への push で同じスクリプトと `cargo audit` を実行する。CI が赤のまま PR を放置しない。
 
-Claude Code では、作業を終えるときに Stop フックが `./scripts/check.sh` を実行する。失敗したら原因を直す。`scripts/check.sh`、`.claude/hooks/`、`.claude/settings.json` の編集は deny ルールで止めてあるので、変更が必要なら人間に頼む。
+Claude Code では、作業を終えるときに Stop フックが `./scripts/check.sh` を実行する。失敗したら原因を直す。`scripts/check.sh`、`.claude/hooks/`、`.claude/settings.json` の編集は deny ルールで止めてあるので、変更が必要なら人間に頼む。Windows と macOS での動作は、Actions の `Stop hook` ワークフローを手動実行して確認する。通常の PR と `main` の CI は Linux のままにし、Windows / macOS のジョブを追加しない。
 
-画面に関わる変更をしたら、`node scripts/verify-ui.mjs` で実際に操作して確かめる。手順は `.claude/skills/verify/SKILL.md` にある。
+画面に関わる変更をしたら、`node scripts/verify-ui.mjs` で実際に操作して確かめる。手順は `.claude/skills/verify/SKILL.md` にある。PR と `main` への push の CI でも同じ画面操作を実行し、スクリーンショットを成果物として保存する。
 
 エディタ側が `CARGO_TARGET_DIR` を一時ディレクトリに設定している場合がある。`cargo` や `npm run tauri build` をエージェント内で実行するときは `env -u CARGO_TARGET_DIR` を付け、成果物が `src-tauri/target` に出るようにする。
 

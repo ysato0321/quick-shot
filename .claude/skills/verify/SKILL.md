@@ -25,7 +25,7 @@ description: QuickShot の画面を実際に操作して変更を確かめる。
 
 - `0`: すべて通った
 - `1`: 失敗。手順の名前と `failure.png` を見る。画面の文言を意図して変えたときだけ、スクリプト側の文言を直す。確認項目を消して通さない
-- `2`: Playwright が無い。表示されたコマンドで入れる。クラウド環境には最初から入っているので、入れ直さない
+- `2`: Playwright が無い。`npm ci` と `npx playwright install chromium` を実行してから、もう一度試す。CI では Chromium も導入済み
 
 ## ここでは確かめられないこと
 

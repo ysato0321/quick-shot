@@ -42,7 +42,7 @@ CI では `rust-cache` で、Rust の依存のビルド結果、`cargo-audit` �
 
 `node scripts/verify-ui.mjs` は、Vite とモック API を空きポートで起動し、Playwright でスキルの登録、モデル一覧の取得、送信、添付、再試行、空の入力での送信、設定の保存を操作します。各手順のスクリーンショットをライトとダークで保存します。ブラウザプレビューを使うので、MCP、資格情報ストア、自動更新は確かめられません。
 
-Playwright は `package.json` に入れていません。手元に無いときは `npm install --no-save playwright` と `npx playwright install chromium` で入れます。
+Playwright は開発依存として固定しています。手元に無いときは `npm ci` と `npx playwright install chromium` で入れます。CI の `Browser UI verification` ジョブも同じスクリプトを実行します。スクリーンショットは CI の成果物として保存します。
 
 ## ビルド番号
 
@@ -51,6 +51,8 @@ macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bu
 ## 自動検査
 
 検査は `scripts/check.sh` にまとめています。CI と、Claude Code の Stop フック（`.claude/hooks/stop-check.mjs`）が同じスクリプトを呼びます。Stop フックは、`main` から変更があるときだけ動きます。検査が失敗すると結果を Claude に戻して修正を続けさせ、3回戻しても通らなければ、その旨を表示して終了します。
+
+通常の PR と `main` の CI は GitHub-hosted の Linux で動きます。Windows と macOS での Stop フックの確認は、Actions の `Stop hook` ワークフローを手動実行します。Windows は Git for Windows の bash、macOS は標準の bash を使います。このワークフローでは、`scripts/check.sh` が失敗したときの差し戻しと、検査が通ったときの Stop フックの実行も確認します。
 
 `.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージはエージェントが行います。リリース用のタグは、`main` の CI が成功したあとに `Tag release` ジョブが付けます。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
 
