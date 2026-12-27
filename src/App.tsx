@@ -3,7 +3,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   IconAlert,
-  IconBolt,
   IconCheck,
   IconClock,
   IconCopy,
@@ -17,7 +16,7 @@ import { filesToAttachments } from "./lib/attachments";
 import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { settingsEndpointError } from "./lib/endpoint-url";
-import { apiStatusLabel, resolveTheme } from "./lib/settings";
+import { resolveTheme } from "./lib/settings";
 import {
   defaultSettings,
   MAX_FILES,
@@ -194,7 +193,6 @@ export default function App() {
 
   const mcpEnabled = settings.mcpServers.some((server) => server.enabled);
   const runningCount = cards.filter((card) => card.status === "running").length;
-  const statusSettings = settingsOpen ? draft : settings;
 
   async function persist(next: Settings): Promise<boolean> {
     const urlError = settingsEndpointError(next);
@@ -381,20 +379,6 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="titlebar">
-        <div className="brand">
-          <span className="mark">
-            <IconBolt size={14} />
-          </span>
-          <strong>QuickShot</strong>
-        </div>
-        <span className="mode-label">{settingsOpen ? "設定" : "ワークスペース"}</span>
-        <span className={apiStatusLabel(statusSettings, apiConnected).includes("未設定") ? "api-status muted-status" : "api-status"}>
-          <i className="status-dot" />
-          {apiStatusLabel(statusSettings, apiConnected)}
-        </span>
-      </header>
-
       <div className="shell">
         <aside className="rail">
           {settingsOpen ? (
@@ -491,16 +475,6 @@ export default function App() {
                   void addFiles(event.dataTransfer.files);
                 }}
               >
-                <div className="composer-head">
-                  <div>
-                    <h1>新しいリクエスト</h1>
-                    <p>スキルを選び、1回の送信で結果を受け取る。</p>
-                  </div>
-                  <span className="mode-pill">
-                    <IconBolt size={12} /> ONE-SHOT MODE
-                  </span>
-                </div>
-
                 <div className="composer-card">
                   <div className="composer-toolbar">
                     <label className="skill-picker">
@@ -593,14 +567,11 @@ export default function App() {
                   <h2>
                     結果 <span>{cards.length} 件</span>
                   </h2>
-                  <p>
-                    {runningCount > 0 && (
-                      <span className="running-label">
-                        <IconClock size={14} /> {runningCount} 件実行中
-                      </span>
-                    )}
-                    終了時に結果を破棄
-                  </p>
+                  {runningCount > 0 && (
+                    <span className="running-label">
+                      <IconClock size={14} /> {runningCount} 件実行中
+                    </span>
+                  )}
                 </div>
                 {cards.length === 0 ? (
                   <div className="empty-cards">まだ実行結果はありません。同時に複数送れます。</div>

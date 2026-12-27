@@ -111,8 +111,3 @@ export function modelSelectOptions(available: string[], current: string): string
   if (current.trim()) ids.add(current.trim());
   return [...ids].sort((a, b) => a.localeCompare(b));
 }
-
-export function apiStatusLabel(settings: Pick<Settings, "apiKey" | "baseUrl">, connected: boolean): string {
-  if (!isAllowedEndpointUrl(settings.baseUrl) || !settings.apiKey.trim()) return "API 未設定";
-  return connected ? "API 接続済み" : "API 設定済み";
-}

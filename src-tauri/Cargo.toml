@@ -2,7 +2,7 @@
 name = "quick-shot"
 version = "1.0.0"
 description = "One-shot OpenAI-compatible client with SKILL.md and MCP"
-authors = ["quick-shot"]
+authors = ["QuickShot"]
 edition = "2021"
 
 [lib]

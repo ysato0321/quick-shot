@@ -8,10 +8,6 @@ function svg(path: string, size = 16) {
   );
 }
 
-export function IconBolt({ size }: IconProps) {
-  return svg("M13 2 4 14h7l-1 8 9-12h-7l1-8Z", size);
-}
-
 export function IconPlus({ size }: IconProps) {
   return svg("M12 5v14M5 12h14", size);
 }

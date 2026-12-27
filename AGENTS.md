@@ -2,7 +2,7 @@
 
 ## 概要
 
-quick-shot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスクトップアプリ。SKILL.md を貼り付けて登録し、選んだスキルへワンショットで送る OpenAI 互換 API クライアント。MCP ツール呼び出しは内部で自動処理する。
+QuickShot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスクトップアプリ。SKILL.md を貼り付けて登録し、選んだスキルへワンショットで送る OpenAI 互換 API クライアント。MCP ツール呼び出しは内部で自動処理する。
 
 - フロントエンド: `src/`
 - Rust 側: `src-tauri/`

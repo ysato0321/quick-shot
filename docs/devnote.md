@@ -34,6 +34,17 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。`npm run build` のたびに `scripts/bump-bundle-version.mjs` がこの値を 1 増やします。増えた値はそのままコミットします。
 
+## アプリ名と識別子
+
+表示名は QuickShot です。既存の設定、秘密情報、自動更新を引き継ぐため、次の識別子は旧名のまま残します。
+
+- `src-tauri/tauri.conf.json` の `identifier` と資格情報ストアのサービス名 `app.quickshot.desktop`
+- ブラウザプレビューの保存キー `quick-shot-settings` と `quick-shot-session-secrets`
+- 更新の取得先 `ysato0321/quick-shot` リポジトリ
+- `package.json` と `src-tauri/Cargo.toml` のパッケージ名 `quick-shot`
+
+Windows の NSIS インストーラーは、`src-tauri/windows/hooks.nsh` で旧名 `quick-shot` のインストールとショートカットを QuickShot へ移します。このフックは実行ファイル名 `quick-shot.exe` を前提にしています。MSI の `upgradeCode` も旧名から作った値に固定しています。
+
 ## リリース用の self-hosted ランナー
 
 タグ push と Release ワークフローの手動実行では、インストーラーを次のラベルの self-hosted ランナーでビルドします。GitHub Actions のランナー一覧をこの変更時には取得できなかったので、既定のラベルを使っています。
