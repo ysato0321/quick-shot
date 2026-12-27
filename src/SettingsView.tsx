@@ -619,7 +619,7 @@ export default function SettingsView({
               </label>
               <p className="hint">HTTPS、または localhost / 127.0.0.1 / ::1 の HTTP を入力します。</p>
               {baseUrlError && <p className="error-line">{baseUrlError}</p>}
-              {saveError && <p className="error-line">{saveError}</p>}
+              {saveError && !baseUrlError && <p className="error-line">{saveError}</p>}
               <label>
                 API キー
                 <span className="password-row">

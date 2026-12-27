@@ -128,13 +128,19 @@ try {
     await page.getByLabel("SKILL.md").fill("---\nname: verify-skill\n---\n\nSKILL-BODY-MARKER");
     await sees("name: verify-skill");
     await button("保存").click();
+    await button("ワークスペースに戻る").click();
+    await page.locator(".skill-list").getByText("verify-skill").waitFor();
+    assert.equal(await page.getByText("先にスキルを登録してください").count(), 0, "登録後も未登録のエラーが残っています");
   });
 
   await step("ループバック以外の HTTP は保存できない", async () => {
-    await button("API と一般").click();
+    await button("設定").click();
     await page.getByLabel("Base URL").fill("http://example.com/v1");
     await button("変更を保存").click();
-    await sees("Base URL: HTTP は localhost");
+    await sees("HTTP は localhost");
+    assert.equal(await page.locator(".error-line").count(), 1, "同じエラーが重複しています");
+    const local = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+    assert.equal(local.includes("example.com"), false, "使えない Base URL が保存されています");
   });
 
   await step("モデル一覧を取得して選べる", async () => {

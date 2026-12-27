@@ -34,6 +34,8 @@ import {
 } from "./lib/updater";
 import SettingsView, { SettingsNav, type SettingsTab } from "./SettingsView";
 
+const NO_SKILL_ERROR = "先にスキルを登録してください";
+
 function formatTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -206,6 +208,9 @@ export default function App() {
     };
     setSettings(normalized);
     setDraft(normalized);
+    if (normalized.skills.length > 0) {
+      setAttachError((current) => (current === NO_SKILL_ERROR ? "" : current));
+    }
     await saveSettings(normalized);
     return true;
   }
@@ -224,7 +229,7 @@ export default function App() {
 
   async function send(nextPrompt = prompt, nextAttachments = attachments) {
     if (!selectedSkill) {
-      setAttachError("先にスキルを登録してください");
+      setAttachError(NO_SKILL_ERROR);
       return;
     }
     if (!nextPrompt.trim() && nextAttachments.length === 0) {
