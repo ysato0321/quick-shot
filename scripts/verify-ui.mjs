@@ -113,9 +113,18 @@ try {
   const sees = (text) => page.getByText(text).first().waitFor();
   const prompt = page.getByPlaceholder("入力して Enter で送信");
   const cards = page.locator("article.card");
+  const sentMessages = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/chat/completions")) {
+      sentMessages.push(request.postDataJSON().messages);
+    }
+  });
+  const skillOnly = [{ role: "user", content: "SKILL-BODY-MARKER" }];
 
   await step("スキルが無いときは送信できない", async () => {
     await page.goto(appUrl);
+    await button(/^送信/).click();
+    await sees("先にスキルを登録してください");
     await prompt.fill("まだ送れない");
     await prompt.press("Enter");
     await sees("先にスキルを登録してください");
@@ -165,6 +174,10 @@ try {
     }
     assert.equal(text.includes("name: verify-skill"), false, "SKILL.md の前付けが送られています");
     assert.equal(await prompt.inputValue(), "");
+    assert.deepEqual(sentMessages.at(-1), [
+      { role: "system", content: "SKILL-BODY-MARKER" },
+      { role: "user", content: "PROMPT-MARKER" },
+    ]);
   });
 
   await step("テキストの添付がプロンプトに入る", async () => {
@@ -200,6 +213,42 @@ try {
     const local = await localStorageText();
     assert.ok(local.includes("verify-skill"));
     assert.equal(local.includes(FAKE_KEY), false, "API キーが localStorage に保存されています");
+  });
+
+  await step("クリップボードが空ならペーストして送信しない", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await prompt.fill("KEEP-MARKER");
+    await button("ペーストして送信").click();
+    await sees("クリップボードに送信する内容がありません");
+    assert.equal(await cards.count(), 0);
+    assert.equal(await prompt.inputValue(), "KEEP-MARKER");
+    await prompt.fill("");
+  });
+
+  await step("空の入力で送信するとスキルの本文だけが送られる", async () => {
+    assert.equal(await prompt.inputValue(), "");
+    await button(/^送信/).click();
+    const card = cards.first();
+    await card.getByText("完了").waitFor();
+    await card.getByText("SKILL-BODY-MARKER").waitFor();
+    assert.deepEqual(sentMessages.at(-1), skillOnly);
+    assert.equal(await card.locator(".card-title strong").innerText(), "verify-skill");
+    assert.equal(await page.locator(".error-line").count(), 0);
+  });
+
+  await step("空白だけの入力も送信キーで送れ、長押しでは1回だけ送る", async () => {
+    const before = sentMessages.length;
+    await prompt.fill("  \n ");
+    await prompt.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.locator("article.card.done").nth(1).waitFor();
+    assert.equal(await cards.count(), 2);
+    assert.equal(sentMessages.length, before + 1);
+    assert.deepEqual(sentMessages.at(-1), skillOnly);
+    assert.equal(await prompt.inputValue(), "");
   });
 
   current = "ブラウザのエラー";

@@ -59,6 +59,7 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
         return Err("Base URL が空です".into());
     }
     check_endpoint_url(&settings.base_url)?;
+    let mut messages = build_messages(&skill.content, &request)?;
 
     let mut clients: HashMap<String, McpClient> = HashMap::new();
     let mut tools: Vec<McpTool> = Vec::new();
@@ -115,17 +116,6 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
             }
         }
     }
-
-    let mut messages = vec![
-        json!({
-            "role": "system",
-            "content": skill_system_prompt(&skill.content)
-        }),
-        json!({
-            "role": "user",
-            "content": build_user_content(&request)
-        }),
-    ];
 
     let http = http_client(Duration::from_secs(180))?;
 
@@ -287,6 +277,24 @@ fn validate_image_base64(name: &str, b64: &str) -> Result<(), String> {
         return Err(format!("「{}」は 10MB を超えています", name));
     }
     Ok(())
+}
+
+fn build_messages(skill_content: &str, request: &ShotRequest) -> Result<Vec<Value>, String> {
+    let skill_text = skill_system_prompt(skill_content);
+    // 入力も添付も無いときは、スキルの本文だけを user メッセージとして送る。
+    if request.prompt.trim().is_empty() && request.attachments.is_empty() {
+        if skill_text.is_empty() {
+            return Err(
+                "スキルの本文が空です。送信する内容を入力するか、スキルに本文を書いてください"
+                    .into(),
+            );
+        }
+        return Ok(vec![json!({ "role": "user", "content": skill_text })]);
+    }
+    Ok(vec![
+        json!({ "role": "system", "content": skill_text }),
+        json!({ "role": "user", "content": build_user_content(request) }),
+    ])
 }
 
 fn build_user_content(request: &ShotRequest) -> Value {
@@ -464,5 +472,70 @@ mod tests {
             .map(|i| text_file(&format!("{i}.txt"), 1, "a".into()))
             .collect();
         assert!(validate_attachments(&files).is_ok());
+    }
+
+    const SKILL: &str = "---\nname: daily\n---\n\n今日の予定をまとめてください。";
+
+    fn request(prompt: &str, attachments: Vec<AttachmentIn>) -> ShotRequest {
+        ShotRequest {
+            skill_id: "daily".into(),
+            prompt: prompt.into(),
+            attachments,
+        }
+    }
+
+    #[test]
+    fn empty_input_sends_only_the_skill_text() {
+        for prompt in ["", " \n\t", "\u{3000}"] {
+            let messages = build_messages(SKILL, &request(prompt, vec![])).unwrap();
+            assert_eq!(
+                messages,
+                vec![json!({ "role": "user", "content": "今日の予定をまとめてください。" })]
+            );
+        }
+    }
+
+    #[test]
+    fn input_keeps_the_skill_as_system_message() {
+        let messages = build_messages(SKILL, &request(" hello ", vec![])).unwrap();
+        assert_eq!(
+            messages,
+            vec![
+                json!({ "role": "system", "content": "今日の予定をまとめてください。" }),
+                json!({ "role": "user", "content": " hello " }),
+            ]
+        );
+    }
+
+    #[test]
+    fn attachments_without_input_keep_the_skill_as_system_message() {
+        let file = text_file("note.txt", 1, "body".into());
+        let messages = build_messages(SKILL, &request("", vec![file])).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(
+            messages[1]["content"],
+            "--- 添付テキスト: note.txt ---\nbody"
+        );
+
+        let image = image_file("pic.png", 1, "AAAA".into());
+        let messages = build_messages(SKILL, &request("", vec![image])).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[1]["content"][1]["type"], "image_url");
+    }
+
+    #[test]
+    fn empty_input_with_empty_skill_is_rejected() {
+        for skill in ["", "---\nname: daily\n---\n"] {
+            let err = build_messages(skill, &request("", vec![])).unwrap_err();
+            assert!(err.starts_with("スキルの本文が空です"));
+            assert_eq!(
+                build_messages(skill, &request("hello", vec![]))
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
     }
 }
