@@ -6,6 +6,10 @@
 mod settings;
 
 #[allow(dead_code)]
+#[path = "../../../src-tauri/src/endpoint_url.rs"]
+mod endpoint_url;
+
+#[allow(dead_code)]
 #[path = "../../../src-tauri/src/mcp.rs"]
 mod mcp;
 

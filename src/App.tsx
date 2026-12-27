@@ -16,6 +16,7 @@ import {
 import { filesToAttachments } from "./lib/attachments";
 import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
+import { settingsEndpointError } from "./lib/endpoint-url";
 import { apiStatusLabel, resolveTheme } from "./lib/settings";
 import {
   defaultSettings,
@@ -60,6 +61,7 @@ export default function App() {
   const [editMcpId, setEditMcpId] = useState("");
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsError, setModelsError] = useState("");
+  const [settingsSaveError, setSettingsSaveError] = useState("");
   const [apiConnected, setApiConnected] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
@@ -179,6 +181,12 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (settingsSaveError && !settingsEndpointError(draft)) {
+      setSettingsSaveError("");
+    }
+  }, [draft, settingsSaveError]);
+
   const selectedSkill = useMemo(
     () => settings.skills.find((skill) => skill.id === selectedSkillId) ?? settings.skills[0],
     [settings.skills, selectedSkillId],
@@ -188,7 +196,13 @@ export default function App() {
   const runningCount = cards.filter((card) => card.status === "running").length;
   const statusSettings = settingsOpen ? draft : settings;
 
-  async function persist(next: Settings) {
+  async function persist(next: Settings): Promise<boolean> {
+    const urlError = settingsEndpointError(next);
+    if (urlError) {
+      setSettingsSaveError(urlError);
+      return false;
+    }
+    setSettingsSaveError("");
     const normalized = {
       ...next,
       fontSize: Math.min(22, Math.max(12, Number(next.fontSize) || 15)),
@@ -196,6 +210,7 @@ export default function App() {
     setSettings(normalized);
     setDraft(normalized);
     await saveSettings(normalized);
+    return true;
   }
 
   async function addFiles(list: FileList | File[]) {
@@ -304,6 +319,7 @@ export default function App() {
     setEditSkillId(next.skills[0]?.id ?? "");
     setEditMcpId(next.mcpServers[0]?.id ?? "");
     setModelsError("");
+    setSettingsSaveError("");
     setTab(nextTab ?? (next.skills.length === 0 ? "skills" : "api"));
     setSettingsOpen(true);
   }
@@ -326,7 +342,7 @@ export default function App() {
   }
 
   async function saveDraft(next: Settings = draft) {
-    await persist(next);
+    if (!(await persist(next))) return;
     if (!next.skills.some((skill) => skill.id === selectedSkillId)) {
       setSelectedSkillId(next.skills[0]?.id ?? "");
     }
@@ -334,7 +350,7 @@ export default function App() {
 
   async function closeSettings() {
     const next = await withRegisteredMcpTools(draft);
-    await persist(next);
+    if (!(await persist(next))) return;
     if (!next.skills.some((skill) => skill.id === selectedSkillId)) {
       setSelectedSkillId(next.skills[0]?.id ?? "");
     }
@@ -454,6 +470,7 @@ export default function App() {
               setSelectedMcpId={setEditMcpId}
               modelsBusy={modelsBusy}
               modelsError={modelsError}
+              saveError={settingsSaveError}
               apiConnected={apiConnected}
               appVersion={appVersion}
               availableUpdate={availableUpdate}

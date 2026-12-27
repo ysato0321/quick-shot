@@ -85,4 +85,12 @@ test("enables tool listing only when the selected transport has an endpoint", ()
     canFetchMcpTools({ transport: "http", command: "", url: "https://example.com/mcp" }),
     true,
   );
+  assert.equal(
+    canFetchMcpTools({ transport: "http", command: "", url: "http://127.0.0.1:3000/mcp" }),
+    true,
+  );
+  assert.equal(
+    canFetchMcpTools({ transport: "http", command: "", url: "http://example.com/mcp" }),
+    false,
+  );
 });

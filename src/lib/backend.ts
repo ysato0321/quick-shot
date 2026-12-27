@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { validateAttachments } from "./attachmentLimits";
+import { endpointUrlError } from "./endpoint-url";
 import { skillSystemPrompt } from "./skill";
 import { loadBrowserSettings, saveBrowserSettings } from "./secretStorage";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
@@ -51,12 +52,21 @@ export async function runShot(request: ShotRequest, settings: Settings): Promise
   return runShotInBrowser(request, settings);
 }
 
+function assertBrowserEndpoint(url: string): void {
+  const error = endpointUrlError(url);
+  if (error) throw new Error(error);
+}
+
 async function listModelsInBrowser(baseUrl: string, apiKey: string): Promise<string[]> {
   if (!baseUrl.trim()) throw new Error("Base URL が空です");
+  assertBrowserEndpoint(baseUrl);
   if (!apiKey.trim()) throw new Error("API キーが空です");
   const headers: Record<string, string> = {};
   headers.Authorization = `Bearer ${apiKey.trim()}`;
-  const response = await fetch(modelsUrl(baseUrl), { headers });
+  const modelsEndpoint = modelsUrl(baseUrl);
+  assertBrowserEndpoint(modelsEndpoint);
+  const response = await fetch(modelsEndpoint, { headers });
+  if (response.url) assertBrowserEndpoint(response.url);
   const body = await response.text();
   if (!response.ok) {
     throw new Error(`モデル一覧を取得できません (${response.status})\n${body}`);
@@ -79,6 +89,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
   if (!skill) throw new Error("スキルが見つかりません");
   const model = skill.model.trim() || settings.defaultModel.trim();
   if (!settings.baseUrl.trim()) throw new Error("Base URL が空です");
+  assertBrowserEndpoint(settings.baseUrl);
   if (!model) throw new Error("モデルが指定されていません");
 
   let text = request.prompt;
@@ -99,6 +110,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
 
   const base = settings.baseUrl.trim().replace(/\/$/, "");
   const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+  assertBrowserEndpoint(url);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (settings.apiKey.trim()) headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
 
@@ -113,6 +125,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
       ],
     }),
   });
+  if (response.url) assertBrowserEndpoint(response.url);
   const body = await response.text();
   if (!response.ok) {
     throw new Error(`API エラー ${response.status}\n${body}`);

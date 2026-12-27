@@ -14,6 +14,7 @@ import {
 } from "./icons";
 import { listMcpTools } from "./lib/backend";
 import { canFetchMcpTools, mergeListedTools, setToolAllowed } from "./lib/mcp-tools";
+import { endpointUrlError } from "./lib/endpoint-url";
 import { canFetchModels, modelSelectOptions } from "./lib/settings";
 import { parseSkillMarkdown } from "./lib/skill";
 import {
@@ -41,6 +42,7 @@ type Props = {
   setSelectedMcpId: (id: string) => void;
   modelsBusy: boolean;
   modelsError: string;
+  saveError: string;
   apiConnected: boolean;
   appVersion: string;
   availableUpdate: AppUpdate | null;
@@ -62,6 +64,7 @@ export default function SettingsView({
   setSelectedMcpId,
   modelsBusy,
   modelsError,
+  saveError,
   apiConnected,
   appVersion,
   availableUpdate,
@@ -79,6 +82,11 @@ export default function SettingsView({
     [draft.availableModels, draft.defaultModel],
   );
   const fetchEnabled = canFetchModels(draft.baseUrl, draft.apiKey) && !modelsBusy;
+  const baseUrlError = draft.baseUrl.trim() ? endpointUrlError(draft.baseUrl) : null;
+  const mcpUrlError =
+    selectedMcp?.transport === "http" && selectedMcp.url.trim()
+      ? endpointUrlError(selectedMcp.url)
+      : null;
   const [showKey, setShowKey] = useState(false);
   const [skillSnapshot, setSkillSnapshot] = useState<Skill | null>(null);
   const [mcpSnapshot, setMcpSnapshot] = useState<McpServer | null>(null);
@@ -222,6 +230,7 @@ export default function SettingsView({
 
   return (
     <div className="settings-page">
+      {saveError && tab !== "api" && <p className="error-line">{saveError}</p>}
       {tab === "skills" && (
         <>
           <header className="page-head">
@@ -471,6 +480,10 @@ export default function SettingsView({
                     />
                   </label>
                 )}
+                {mcpUrlError && <p className="error-line">{mcpUrlError}</p>}
+                {!mcpUrlError && selectedMcp.transport === "http" && (
+                  <p className="hint">HTTPS、または localhost / 127.0.0.1 / ::1 の HTTP だけ使えます。</p>
+                )}
                 <div className="tool-permissions">
                   <div className="model-fetch-row row">
                     <strong>ツールの許可</strong>
@@ -599,7 +612,9 @@ export default function SettingsView({
                   onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
                 />
               </label>
-              <p className="hint">OpenAI 互換 API のベース URL を入力します。</p>
+              <p className="hint">HTTPS、または localhost / 127.0.0.1 / ::1 の HTTP を入力します。</p>
+              {baseUrlError && <p className="error-line">{baseUrlError}</p>}
+              {saveError && <p className="error-line">{saveError}</p>}
               <label>
                 API キー
                 <span className="password-row">

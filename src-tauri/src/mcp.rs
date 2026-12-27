@@ -1,3 +1,4 @@
+use crate::endpoint_url::{check_endpoint_url, http_client};
 use crate::settings::{McpServer, McpToolPermission};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -60,14 +61,13 @@ impl McpClient {
                 if server.url.trim().is_empty() {
                     return Err(format!("MCP「{}」の URL が空です", server.name));
                 }
+                check_endpoint_url(&server.url)
+                    .map_err(|err| format!("MCP「{}」: {err}", server.name))?;
                 let mut client = Self::Http(HttpClient {
                     url: server.url.trim().to_string(),
                     session_id: None,
                     next_id: 1,
-                    http: reqwest::Client::builder()
-                        .timeout(MCP_TIMEOUT)
-                        .build()
-                        .map_err(|e| e.to_string())?,
+                    http: http_client(MCP_TIMEOUT)?,
                 });
                 client.initialize().await?;
                 Ok(client)
@@ -280,6 +280,7 @@ impl HttpClient {
             .send()
             .await
             .map_err(|e| format!("MCP HTTP に接続できません: {e}"))?;
+        check_endpoint_url(response.url().as_str())?;
         if let Some(session) = response.headers().get("mcp-session-id") {
             if let Ok(value) = session.to_str() {
                 self.session_id = Some(value.to_string());

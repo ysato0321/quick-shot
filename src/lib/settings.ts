@@ -1,3 +1,4 @@
+import { isAllowedEndpointUrl } from "./endpoint-url.ts";
 import { normalizeToolPermissions } from "./mcp-tools.ts";
 import {
   defaultSettings,
@@ -68,7 +69,7 @@ function normalizeMcpServer(raw: unknown): McpServer | null {
 }
 
 export function canFetchModels(baseUrl: string, apiKey: string): boolean {
-  return baseUrl.trim().length > 0 && apiKey.trim().length > 0;
+  return isAllowedEndpointUrl(baseUrl) && apiKey.trim().length > 0;
 }
 
 export function modelsUrl(baseUrl: string): string {
@@ -112,6 +113,6 @@ export function modelSelectOptions(available: string[], current: string): string
 }
 
 export function apiStatusLabel(settings: Pick<Settings, "apiKey" | "baseUrl">, connected: boolean): string {
-  if (!settings.baseUrl.trim() || !settings.apiKey.trim()) return "API 未設定";
+  if (!isAllowedEndpointUrl(settings.baseUrl) || !settings.apiKey.trim()) return "API 未設定";
   return connected ? "API 接続済み" : "API 設定済み";
 }
