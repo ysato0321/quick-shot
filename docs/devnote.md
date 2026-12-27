@@ -30,6 +30,8 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
 
+CI では `rust-cache` で、Rust の依存のビルド結果と `cargo-audit` の実行ファイルを残します。`Cargo.lock` や Rust の版が変わると、その分だけ作り直します。`cargo-audit` の版を上げるときは、`ci.yml` のキャッシュの `key` も同じ版に変えます。
+
 ## 画面の動作確認
 
 `node scripts/verify-ui.mjs` は、Vite とモック API を空きポートで起動し、Playwright でスキルの登録、モデル一覧の取得、送信、添付、再試行、設定の保存を操作します。各手順のスクリーンショットをライトとダークで保存します。ブラウザプレビューを使うので、MCP、資格情報ストア、自動更新は確かめられません。
