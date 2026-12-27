@@ -1,8 +1,8 @@
 # QuickShot
 
-SKILL.md を貼り付けて登録し、選んだスキルへワンショットで送る OpenAI 互換 API クライアントです。MCP ツール呼び出しは内部で自動処理します。Windows と macOS（Apple Silicon）向けのデスクトップアプリで、Tauri 2 で動きます。
+SKILL.md を貼り付けてスキルとして登録し、選んだスキルへ入力内容をワンショットで送る OpenAI 互換 API クライアントです。MCP ツール呼び出しは内部で自動処理します。Windows と macOS（Apple Silicon）向けのデスクトップアプリで、Tauri 2 で動きます。
 
-## できること
+## 主な機能
 
 - SKILL.md の貼り付け登録。先頭のスキルが起動時に選ばれます
 - メイン画面から使用モデルを選べます。送信すると選択中のスキルの設定へ保存します
@@ -23,25 +23,27 @@ SKILL.md を貼り付けて登録し、選んだスキルへワンショット�
 
 Windows と macOS（Apple Silicon）のインストーラーは、リポジトリの [Releases](https://github.com/ysato0321/quick-shot/releases) ページにあります。
 
-インストール済みアプリは起動時に更新を確認します。設定の「API と一般」からも確認できます。更新のインストールは確認後に行います。
+インストール済みアプリは起動時に更新を確認します。設定の「API と一般」からも更新を確認できます。更新のインストールは確認後に行います。
 
 ## 開発
 
 開発に参加するときは、Node.js 20.19 以降（20.x）または 22.12 以降と Rust が必要です。Linux では Tauri のシステム依存（WebKitGTK など）も必要です。
+
+依存パッケージを入れてから、アプリを起動します。
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-ブラウザだけで UI を見る場合:
+ブラウザだけで UI を見るときは、代わりに次のコマンドを使います。
 
 ```bash
 npm install
 npm run dev
 ```
 
-テスト:
+テストは次のコマンドで実行します。
 
 ```bash
 ./scripts/check.sh
