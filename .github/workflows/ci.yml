@@ -101,3 +101,21 @@ jobs:
 
       - name: Run frontend checks
         run: ./scripts/check.sh frontend
+
+  tag-release:
+    name: Tag release
+    # push は main だけで動く。PR ではこのジョブを実行しない
+    if: github.event_name == 'push'
+    needs: [rust-audit, rust, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Tag a new version and start the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/tag-release.sh

@@ -52,7 +52,7 @@ macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bu
 
 検査は `scripts/check.sh` にまとめています。CI と、Claude Code の Stop フック（`.claude/hooks/stop-check.mjs`）が同じスクリプトを呼びます。Stop フックは、`main` から変更があるときだけ動きます。検査が失敗すると結果を Claude に戻して修正を続けさせ、3回戻しても通らなければ、その旨を表示して終了します。
 
-`.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージと、リリース用のタグの push はエージェントが行います。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
+`.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージはエージェントが行います。リリース用のタグは、`main` の CI が成功したあとに `Tag release` ジョブが付けます。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
 
 ## アプリ名と識別子
 
@@ -67,7 +67,7 @@ Windows の NSIS インストーラーは、`src-tauri/windows/hooks.nsh` で旧
 
 ## リリース用の self-hosted ランナー
 
-タグ push と Release ワークフローの手動実行では、インストーラーを次のラベルの self-hosted ランナーでビルドします。GitHub Actions のランナー一覧をこの変更時には取得できなかったので、既定のラベルを使っています。
+Release ワークフローでは、インストーラーを次のラベルの self-hosted ランナーでビルドします。GitHub Actions のランナー一覧をこの変更時には取得できなかったので、既定のラベルを使っています。
 
 - Windows x64: `self-hosted`, `Windows`, `X64`
 - macOS Apple Silicon: `self-hosted`, `macOS`, `ARM64`
