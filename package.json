@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/bump-bundle-version.mjs && tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build",
+    "bump:bundle": "node scripts/bump-bundle-version.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "node --experimental-strip-types --test src/lib/*.test.ts",
+    "test": "node --experimental-strip-types --test --test-reporter=spec src/lib/*.test.ts",
     "check:dist": "node scripts/check-frontend-dist.mjs"
   },
   "dependencies": {

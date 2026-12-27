@@ -9,13 +9,13 @@ QuickShot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスク�
 - 利用者と開発参加者向け: `README.md`
 - 開発メモ: `docs/devnote.md`
 
-配布物のビルドはこのリポジトリの CI では行わない。ビルド番号の更新と、フロントエンドの型チェックと Vite ビルドまでが `npm run build` の範囲。
+配布物のビルドはこのリポジトリの CI では行わない。フロントエンドの型チェックと Vite ビルドまでが `npm run build` の範囲。
 
 ## 毎回の指示の流れ
 
 1. `main` にはコミットしない。最新の `main` から作業ブランチを切る
 2. 変更を実装する
-3. 構文チェック・テスト・ビルドを実行する（下記）
+3. `./scripts/check.sh` で構文チェック・テスト・ビルドを実行する（下記）
 4. warning が出たらエラーと同じように直して、もう一度チェックする
 5. 全部正常に通ったら作業ブランチにコミットし、そのブランチを push する
 6. `main` 向けのプルリクエストを開く。プルリクエストの説明は日本語で書く
@@ -30,24 +30,19 @@ QuickShot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスク�
 Node.js 20.19 以降（20.x）または 22.12 以降が必要。CI は Node.js 22 を使う。
 
 ```sh
-npm ci              # 依存を lockfile どおり入れる（手元では npm install でも可）
-npm test            # src/lib/*.test.ts の Node テスト
-npm run build       # bundleVersion +1 + tsc --noEmit + vite build
+./scripts/check.sh            # フロントエンド + main から変更した範囲の Rust
+./scripts/check.sh all        # すべて
 ```
 
-GitHub Actions の `.github/workflows/ci.yml` が、プルリクエストと `main` への push で `npm ci`、`npm test`、`npm run build`、`npm run check:dist`、`src-tauri` の `cargo fmt --check` / `cargo clippy` / `cargo test`、`./scripts/verify-mcp-tool-dispatch.sh`、`cargo audit` を実行する。エージェントはローカルでも同じ順で回し、CI が赤のまま PR を放置しない。
+個別に実行するときは `./scripts/check.sh frontend`（`npm test`、`npm run build`、`npm run check:dist`）か `./scripts/check.sh rust`（`cargo fmt --check`、`cargo clippy -- -D warnings`、`cargo test`、MCP ツール名の検証）を使う。検査を足すときは `scripts/check.sh` に足す。
 
-Rust を触ったときは、環境に Rust と Tauri のシステム依存がある場合に限り、次も実行する。
+GitHub Actions の `.github/workflows/ci.yml` は、プルリクエストと `main` への push で同じスクリプトと `cargo audit` を実行する。CI が赤のまま PR を放置しない。
 
-```sh
-cargo fmt --check --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
-cargo test --manifest-path src-tauri/Cargo.toml
-```
+Claude Code では、作業を終えるときに Stop フックが `./scripts/check.sh` を実行する。失敗したら原因を直す。`scripts/check.sh`、`.claude/hooks/`、`.claude/settings.json` の編集は deny ルールで止めてあるので、変更が必要なら人間に頼む。
 
 エディタ側が `CARGO_TARGET_DIR` を一時ディレクトリに設定している場合がある。`cargo` や `npm run tauri build` をエージェント内で実行するときは `env -u CARGO_TARGET_DIR` を付け、成果物が `src-tauri/target` に出るようにする。
 
-`npm run tauri build` はデスクトップ配布物を作る。CI の必須チェックではない。Linux の開発環境では WebKitGTK などが無いことがあり、その場合はフロントエンドの `npm run build` と `npm test` を必須とする。
+`npm run tauri build` はデスクトップ配布物を作る。CI の必須チェックではない。Linux の開発環境では WebKitGTK などが無いことがあり、その場合 `./scripts/check.sh` は `src-tauri` の検査を省略して SKIP と表示する。Rust を変更していたら CI の結果を確認する。
 
 ## バージョン管理
 
@@ -70,15 +65,15 @@ cargo test --manifest-path src-tauri/Cargo.toml
 `CFBundleVersion` は Apple の慣習通り整数の連番で管理する（`CFBundleShortVersionString` に対応する semver の `version` とは独立）。初版は `1`。
 
 - `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に文字列で置く（例: `"1"`）。
-- `npm run build` の先頭で `scripts/bump-bundle-version.mjs` が自動で +1 する。手で数える必要はない。
-- `bundleVersion` を書き換えたら、そのままコミットする（次回の `npm run build` で +1 され、常に直前のビルドより 1 増える）。
+- `+1` はリリースの準備のときだけ行う。`npm run bump:bundle` を1回実行し、バージョン変更と同じ PR でコミットする。
+- `npm run build` は `bundleVersion` を変えない。通常の PR では `bundleVersion` を変更しない。
 
 ## リリース
 
 指示がない限りリリースしない。リリースするときは次に従う。
 
-- `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` のバージョンを揃える。揃え方は「バージョン管理」を参照する。バージョン変更は作業ブランチにコミットし、PR を開く。マージは人間が行う。
-- マージ後、`v0.1.0` のように `v` とバージョンを付けたタグを push する。タグは3か所のバージョンと一致させる。
+- `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` のバージョンを揃える。揃え方は「バージョン管理」を参照する。あわせて `npm run bump:bundle` を1回実行し、`bundleVersion` を上げる。これらの変更は作業ブランチにコミットし、PR を開く。マージは人間が行う。
+- マージ後、`v0.1.0` のように `v` とバージョンを付けたタグを push する。タグは3か所のバージョンと一致させる。タグの push は人間が行う。
 - GitHub Actions の Release ワークフローが、self-hosted ランナーで Windows x64 と macOS Apple Silicon のインストーラーをビルドし、同じ名前の GitHub Release に載せる。macOS Intel 向けのビルドはしない。ランナーのラベルは Windows が `self-hosted`, `Windows`, `X64`、macOS が `self-hosted`, `macOS`, `ARM64`。
 - タグの検証と updater 署名の事前確認は、GitHub-hosted の Linux（`ubuntu-latest`）で行う。プルリクエストと `main` への push の CI も GitHub-hosted の Linux のままにする。self-hosted ランナーはタグ push と Release の手動実行だけが使う。
 - タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ self-hosted ランナーでビルドする。
