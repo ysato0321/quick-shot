@@ -38,6 +38,29 @@ export async function listModels(baseUrl: string, apiKey: string): Promise<strin
   return listModelsInBrowser(baseUrl, apiKey);
 }
 
+export async function mcpOAuthStatus(serverId: string): Promise<boolean> {
+  if (isTauri()) {
+    return invoke<boolean>("mcp_oauth_status", { serverId });
+  }
+  return false;
+}
+
+export async function mcpOAuthLogin(serverId: string, resource: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("mcp_oauth_login", { serverId, resource });
+    return;
+  }
+  throw new Error("OAuth ログインはデスクトップ版で利用できます。");
+}
+
+export async function mcpOAuthLogout(serverId: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("mcp_oauth_logout", { serverId });
+    return;
+  }
+  throw new Error("OAuth ログアウトはデスクトップ版で利用できます。");
+}
+
 export async function listMcpTools(server: McpServer): Promise<McpToolPermission[]> {
   if (isTauri()) {
     return invoke<McpToolPermission[]>("list_mcp_tools", { server });

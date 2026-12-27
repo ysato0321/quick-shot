@@ -10,6 +10,10 @@ pub fn mcp_env_account(server_id: &str) -> String {
     format!("mcp-env/{server_id}")
 }
 
+pub fn mcp_oauth_account(server_id: &str) -> String {
+    format!("mcp-oauth/{server_id}")
+}
+
 pub trait SecretStore {
     fn get(&self, account: &str) -> Result<Option<String>, String>;
     fn set(&self, account: &str, secret: &str) -> Result<(), String>;

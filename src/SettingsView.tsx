@@ -12,7 +12,7 @@ import {
   IconSliders,
   IconTrash,
 } from "./icons";
-import { listMcpTools } from "./lib/backend";
+import { isTauri, listMcpTools, mcpOAuthLogin, mcpOAuthLogout, mcpOAuthStatus } from "./lib/backend";
 import { formatMcpArgs, parseMcpArgs } from "./lib/mcp-args";
 import { canFetchMcpTools, mergeListedTools, setToolAllowed } from "./lib/mcp-tools";
 import { endpointUrlError } from "./lib/endpoint-url";
@@ -94,8 +94,22 @@ export default function SettingsView({
   const [mcpToolsBusy, setMcpToolsBusy] = useState(false);
   const [mcpToolsError, setMcpToolsError] = useState("");
   const [mcpToolsStatus, setMcpToolsStatus] = useState("");
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [oauthStatus, setOauthStatus] = useState("");
+  const [oauthError, setOauthError] = useState("");
+  const [oauthConnected, setOauthConnected] = useState(false);
   const selectedMcpKey = selectedMcp?.id ?? "";
   const [mcpArgsText, setMcpArgsText] = useState(() => formatMcpArgs(selectedMcp?.args ?? []));
+
+  useEffect(() => {
+    setOauthStatus("");
+    setOauthError("");
+    setOauthConnected(false);
+    if (!selectedMcp || selectedMcp.transport !== "http" || !isTauri()) return;
+    void mcpOAuthStatus(selectedMcp.id)
+      .then(setOauthConnected)
+      .catch((error: unknown) => setOauthError(error instanceof Error ? error.message : String(error)));
+  }, [selectedMcpKey]);
 
   useEffect(() => {
     // Reload the field only when the selected server changes. Depending on
@@ -229,6 +243,38 @@ export default function SettingsView({
       onSave(nextDraft);
     } finally {
       setMcpToolsBusy(false);
+    }
+  }
+
+  async function loginMcpOAuth() {
+    if (!selectedMcp || selectedMcp.transport !== "http") return;
+    setOauthBusy(true);
+    setOauthError("");
+    setOauthStatus("ブラウザで認証してください…");
+    try {
+      await mcpOAuthLogin(selectedMcp.id, selectedMcp.url);
+      setOauthConnected(true);
+      setOauthStatus("OAuth ログインしました。トークンは OS の資格情報ストアに保存されています。");
+    } catch (error: unknown) {
+      setOauthError(error instanceof Error ? error.message : String(error));
+      setOauthStatus("");
+    } finally {
+      setOauthBusy(false);
+    }
+  }
+
+  async function logoutMcpOAuth() {
+    if (!selectedMcp) return;
+    setOauthBusy(true);
+    setOauthError("");
+    try {
+      await mcpOAuthLogout(selectedMcp.id);
+      setOauthConnected(false);
+      setOauthStatus("ログアウトしました。");
+    } catch (error: unknown) {
+      setOauthError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOauthBusy(false);
     }
   }
 
@@ -487,7 +533,27 @@ export default function SettingsView({
                 )}
                 {mcpUrlError && <p className="error-line">{mcpUrlError}</p>}
                 {!mcpUrlError && selectedMcp.transport === "http" && (
-                  <p className="hint">HTTPS、または localhost / 127.0.0.1 / ::1 の HTTP だけ使えます。</p>
+                  <>
+                    <p className="hint">HTTPS、または localhost / 127.0.0.1 / ::1 の HTTP だけ使えます。</p>
+                    <div className="tool-permissions">
+                      <div className="model-fetch-row row">
+                        <strong>OAuth 認証</strong>
+                        <div className="row">
+                          <button type="button" className="ghost" onClick={() => void loginMcpOAuth()} disabled={oauthBusy || !selectedMcp.url.trim()}>
+                            {oauthBusy ? "処理中…" : oauthConnected ? "再ログイン" : "ログイン"}
+                          </button>
+                          {oauthConnected && (
+                            <button type="button" className="ghost" onClick={() => void logoutMcpOAuth()} disabled={oauthBusy}>
+                              ログアウト
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="hint">ブラウザでサーバーにログインし、Bearer トークンを OS の資格情報ストアに保存します。</p>
+                      {oauthStatus && <p className="ok-line">{oauthStatus}</p>}
+                      {oauthError && <p className="error-line">{oauthError}</p>}
+                    </div>
+                  </>
                 )}
                 <div className="tool-permissions">
                   <div className="model-fetch-row row">
