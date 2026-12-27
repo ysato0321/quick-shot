@@ -42,12 +42,8 @@ async fn mcp_oauth_status(server_id: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn mcp_oauth_login(
-    app: AppHandle,
-    server_id: String,
-    resource: String,
-) -> Result<(), String> {
-    let tokens = oauth::login(&app, &resource).await?;
+async fn mcp_oauth_login(server_id: String, resource: String) -> Result<(), String> {
+    let tokens = oauth::login(&resource).await?;
     oauth::save_tokens(&server_id, &tokens)?;
     Ok(())
 }
@@ -80,7 +76,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             load_settings,

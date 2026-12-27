@@ -12,8 +12,6 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use tauri_plugin_opener::OpenerExt;
-
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(300);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const EXPIRY_SKEW_SECONDS: u64 = 60;
@@ -430,7 +428,7 @@ async fn exchange_code(
     })
 }
 
-pub async fn login(app: &tauri::AppHandle, resource: &str) -> Result<McpOAuthTokens, String> {
+pub async fn login(resource: &str) -> Result<McpOAuthTokens, String> {
     let resource = resource.trim();
     check_endpoint_url(resource)?;
     let config = discover(resource).await?;
@@ -469,9 +467,9 @@ pub async fn login(app: &tauri::AppHandle, resource: &str) -> Result<McpOAuthTok
         let result = receive_callback(listener, &state).await;
         let _ = tx.send(result);
     });
-    let open_result = app
-        .opener()
-        .open_url(authorization.to_string(), None::<String>)
+    // Do not use tauri-plugin-opener here. Its Linux implementation pulls in
+    // zbus, whose current release has an unresolved security advisory.
+    let open_result = open::that_detached(authorization.to_string())
         .map_err(|e| format!("ブラウザで OAuth 認証を開けません: {e}"));
     if let Err(error) = open_result {
         task.abort();
