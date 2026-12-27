@@ -66,5 +66,5 @@ pub fn run() {
             list_mcp_tools
         ])
         .run(tauri::generate_context!())
-        .expect("error while running quick-shot");
+        .expect("error while running QuickShot");
 }

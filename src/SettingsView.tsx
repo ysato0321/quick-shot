@@ -247,7 +247,6 @@ export default function SettingsView({
           <header className="page-head">
             <div>
               <h1>スキル</h1>
-              <p>SKILL.md を貼り付けて登録し、送信に使う指示とモデルを管理します。</p>
             </div>
           </header>
           <div className="split">
@@ -375,7 +374,6 @@ export default function SettingsView({
           <header className="page-head">
             <div>
               <h1>MCP</h1>
-              <p>ローカルの MCP サーバーを登録し、リクエストで使えるツールを管理します。</p>
             </div>
           </header>
           <div className="split">
@@ -403,16 +401,11 @@ export default function SettingsView({
                     <IconPlug size={16} />
                     <span>
                       <strong>{server.name}</strong>
-                      <small>{server.transport === "http" ? server.url || "http" : server.command || "stdio"}</small>
                     </span>
                     {server.id === selectedMcp?.id && <i className="dot" />}
                   </button>
                 ))}
               </div>
-              <p className="note">
-                <IconInfo size={14} />
-                許可したツールだけを、送信時にモデルへ渡します。
-              </p>
             </aside>
             {selectedMcp ? (
               <section className="editor-card">
@@ -596,7 +589,6 @@ export default function SettingsView({
           <header className="page-head">
             <div>
               <h1>API と一般</h1>
-              <p>OpenAI 互換 API への接続と、アプリの表示・送信方法を設定します。</p>
             </div>
             <button type="button" className="primary" onClick={() => onSave()}>
               <IconCheck size={14} /> 変更を保存
@@ -757,10 +749,6 @@ export default function SettingsView({
               </div>
             </section>
           </div>
-          <p className="note">
-            <IconInfo size={14} />
-            設定はこの端末に保存されます。結果はアプリを終了すると破棄されます。
-          </p>
         </>
       )}
     </div>
@@ -781,7 +769,6 @@ export function SettingsNav({
       <button type="button" className="back-link" onClick={onBack}>
         ← ワークスペースに戻る
       </button>
-      <p className="nav-label">PREFERENCES</p>
       <nav className="side-nav">
         <button type="button" className={tab === "skills" ? "active" : ""} onClick={() => setTab("skills")}>
           <IconDoc size={16} /> スキル

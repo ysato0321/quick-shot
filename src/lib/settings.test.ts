@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultSettings } from "./types.ts";
 import {
-  apiStatusLabel,
   canFetchModels,
   modelSelectOptions,
   modelsUrl,
@@ -105,20 +104,4 @@ test("resolves system theme from the OS preference", () => {
   assert.equal(resolveTheme("system", true), "dark");
   assert.equal(resolveTheme("system", false), "light");
   assert.equal(resolveTheme("light", true), "light");
-});
-
-test("labels API status from credentials and a successful models fetch", () => {
-  assert.equal(apiStatusLabel({ apiKey: "", baseUrl: "https://api.openai.com/v1" }, false), "API 未設定");
-  assert.equal(
-    apiStatusLabel({ apiKey: "sk", baseUrl: "https://api.openai.com/v1" }, false),
-    "API 設定済み",
-  );
-  assert.equal(
-    apiStatusLabel({ apiKey: "sk", baseUrl: "https://api.openai.com/v1" }, true),
-    "API 接続済み",
-  );
-  assert.equal(
-    apiStatusLabel({ apiKey: "sk", baseUrl: "http://example.com/v1" }, false),
-    "API 未設定",
-  );
 });

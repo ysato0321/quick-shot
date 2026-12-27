@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "quick-shot",
+  "productName": "QuickShot",
   "version": "1.0.0",
   "identifier": "app.quickshot.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "quick-shot",
+        "title": "QuickShot",
         "width": 1180,
         "height": 780,
         "minWidth": 860,
@@ -51,7 +51,7 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "macOS": {
-      "bundleVersion": "1"
+      "bundleVersion": "10"
     },
     "icon": [
       "icons/32x32.png",
@@ -59,7 +59,15 @@
       "icons/icon.png",
       "icons/icon.ico",
       "icons/icon.icns"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      },
+      "wix": {
+        "upgradeCode": "aa5f1ebc-aa12-538f-b80b-b021d8722d60"
+      }
+    }
   },
   "plugins": {
     "updater": {

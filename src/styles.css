@@ -80,71 +80,23 @@ button:disabled {
   flex-direction: column;
 }
 
-.titlebar {
-  display: grid;
-  grid-template-columns: 220px 1fr auto;
-  align-items: center;
-  gap: 16px;
-  min-height: 48px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--rail);
-}
-
-.brand {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.mode-label,
 .hint,
 .muted,
 .empty,
-.skill small,
 .pick small,
 .card header span,
-.page-head p,
 .editor-head p,
 .model-meta,
-.results-head p,
 .field-label {
   color: var(--muted);
 }
 
-.mode-label {
-  justify-self: start;
-}
-
-.api-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 0.92em;
-}
-
-.status-dot,
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
   display: inline-block;
-}
-
-.muted-status .status-dot {
-  background: var(--muted);
 }
 
 .shell {
@@ -165,7 +117,6 @@ button:disabled {
 
 .rail-head,
 .list-card-head,
-.composer-head,
 .results-head,
 .editor-head,
 .editor-foot,
@@ -193,15 +144,10 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.rail-head span,
-.nav-label {
+.rail-head span {
   letter-spacing: 0.08em;
   font-size: 0.75em;
   color: var(--muted);
-}
-
-.nav-label {
-  margin: 8px 8px 0;
 }
 
 .skill-list,
@@ -354,26 +300,21 @@ button:disabled {
 .page-head {
   flex-direction: row;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
 }
 
 .page-head h1,
-.composer-head h1,
 .results-head h2 {
   margin: 0;
 }
 
-.page-head p,
-.composer-head p,
 .editor-head p,
-.results-head p,
 .hint,
 .note,
 .model-meta {
   margin: 0;
 }
 
-.mode-pill,
 .pill,
 .chips li,
 .card-actions .ghost {
@@ -384,11 +325,6 @@ button:disabled {
   border: 1px solid var(--line);
   padding: 4px 10px;
   white-space: nowrap;
-}
-
-.mode-pill {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
 }
 
 .composer-card textarea,
@@ -491,7 +427,6 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-right: 10px;
   color: var(--accent);
 }
 
@@ -695,7 +630,6 @@ button:disabled {
 }
 
 @media (max-width: 960px) {
-  .titlebar,
   .shell,
   .split,
   .api-grid,

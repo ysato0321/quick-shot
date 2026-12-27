@@ -208,7 +208,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.prepare.outputs.tag }}
-          releaseName: quick-shot ${{ needs.prepare.outputs.tag }}
+          releaseName: QuickShot ${{ needs.prepare.outputs.tag }}
           releaseBody: Windows and macOS installers for this version. Installed apps update from this GitHub Release.
           releaseDraft: false
           prerelease: false
