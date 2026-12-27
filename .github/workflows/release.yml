@@ -131,6 +131,22 @@ jobs:
           fi
           echo "Updater signing secrets are present."
 
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install Tauri CLI
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # publish はビルド直後に公開するので、鍵の不一致はここで止める
+      - name: Match updater signing key to public key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/check-updater-key.mjs
+
   publish:
     name: Build ${{ matrix.name }}
     needs: prepare
