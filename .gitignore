@@ -32,3 +32,8 @@ verification/mcp-tool-names/target
 # Tauri updater signing keys. The public key belongs in tauri.conf.json.
 *.key
 *.key.pub
+
+# Apple signing certificates and App Store Connect API keys
+*.p12
+*.p8
+*.cer

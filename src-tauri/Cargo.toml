@@ -1,6 +1,6 @@
 [package]
 name = "quick-shot"
-version = "2.2.1"
+version = "2.3.0"
 description = "One-shot OpenAI-compatible client with SKILL.md and MCP"
 authors = ["QuickShot"]
 edition = "2021"
