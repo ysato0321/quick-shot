@@ -9,13 +9,6 @@
       "Edit(/.claude/settings.local.json)",
       "Edit(/.claude/hooks/**)",
       "Edit(/scripts/check.sh)",
-      "Bash(gh pr merge *)",
-      "Bash(gh api */merge*)",
-      "Bash(git push *--tags*)",
-      "Bash(git push *--follow-tags*)",
-      "Bash(git push *refs/tags/*)",
-      "Bash(git push * tag *)",
-      "Bash(git push * v*.*.*)"
     ]
   },
   "hooks": {
