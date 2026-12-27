@@ -86,6 +86,12 @@ jobs:
             process.exit(1);
           }
 
+          const notesPath = `docs/releases/${tag}.md`;
+          if (!fs.existsSync(notesPath) || fs.readFileSync(notesPath, "utf8").trim() === "") {
+            console.error(`Release notes are missing. Add ${notesPath}.`);
+            process.exit(1);
+          }
+
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${packageVersion}\n`);
           console.log(`Publishing ${tag} from app version ${packageVersion}.`);
           EOF
@@ -200,6 +206,20 @@ jobs:
             exit 1
           fi
 
+      - name: Read release notes
+        id: notes
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          node <<'EOF'
+          const fs = require("fs");
+          const { randomUUID } = require("crypto");
+          const body = fs.readFileSync(`docs/releases/${process.env.TAG}.md`, "utf8").trim();
+          const end = randomUUID();
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `body<<${end}\n${body}\n${end}\n`);
+          EOF
+
       - name: Build and publish installers
         uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
         env:
@@ -209,7 +229,7 @@ jobs:
         with:
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: QuickShot ${{ needs.prepare.outputs.tag }}
-          releaseBody: Windows and macOS installers for this version. Installed apps update from this GitHub Release.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true

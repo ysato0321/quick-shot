@@ -85,7 +85,8 @@ Claude Code では、作業を終えるときに Stop フックが `./scripts/ch
 - マージする PR で、バージョンと `bundleVersion` が上がっていることを確かめる。
 - マージ後、`main` のマージコミットで CI の全ジョブが成功したら、そのコミットに `v0.1.0` のように `v` とバージョンを付けたタグを付けて push する。タグは3か所のバージョンと一致させる。push したタグは動かさない。
 - Release ワークフローが成功し、GitHub Release に `latest.json` と両 OS のインストーラーが載ったことを確かめて報告する。失敗したら原因を調べて報告する。
-- 続けて、GitHub Release の本文に日本語でリリースノートを書く。破壊的変更や、前のバージョンと互換性が無い変更があるときは、先頭に「破壊的変更」の見出しを置き、何が使えなくなるかと、利用者が行う対処を必ず書く。
+- リリースノートは `docs/releases/v<バージョン>.md` に日本語で書き、バージョンを上げる PR に含める。Release ワークフローがこのファイルを GitHub Release の本文と `latest.json` に載せる。ファイルが無いと `npm test` とタグの検証が失敗する。
+- 破壊的変更や、前のバージョンと互換性が無い変更があるときは、リリースノートの先頭に「破壊的変更」の見出しを置き、何が使えなくなるかと、利用者が行う対処を必ず書く。
 - GitHub Actions の Release ワークフローが、self-hosted ランナーで Windows x64 と macOS Apple Silicon のインストーラーをビルドし、同じ名前の GitHub Release に載せる。macOS Intel 向けのビルドはしない。ランナーのラベルは Windows が `self-hosted`, `Windows`, `X64`、macOS が `self-hosted`, `macOS`, `ARM64`。
 - タグの検証と updater 署名の事前確認は、GitHub-hosted の Linux（`ubuntu-latest`）で行う。プルリクエストと `main` への push の CI も GitHub-hosted の Linux のままにする。self-hosted ランナーはタグ push と Release の手動実行だけが使う。
 - タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ self-hosted ランナーでビルドする。
