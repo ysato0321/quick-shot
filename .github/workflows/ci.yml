@@ -48,3 +48,6 @@ jobs:
 
       - name: Build frontend
         run: npm run build
+
+      - name: Check production frontend against CSP
+        run: npm run check:dist

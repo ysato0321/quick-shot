@@ -43,6 +43,8 @@ npm run dev
 
 ```bash
 npm test
+npm run build
+npm run check:dist
 ```
 
 開発中に知っておくことは [docs/devnote.md](docs/devnote.md) にあります。
