@@ -1,6 +1,6 @@
 use crate::settings::McpServer;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -331,11 +331,12 @@ fn parse_env(raw: &str) -> HashMap<String, String> {
     map
 }
 
+const OPENAI_TOOL_NAME_MAX_LEN: usize = 64;
+
 pub fn openai_tool_name(server_id: &str, tool_name: &str) -> String {
     let safe_server: String = server_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .take(12)
         .collect();
     let safe_tool: String = tool_name
         .chars()
@@ -348,10 +349,48 @@ pub fn openai_tool_name(server_id: &str, tool_name: &str) -> String {
         })
         .collect();
     let mut name = format!("{safe_server}__{safe_tool}");
-    if name.len() > 64 {
-        name.truncate(64);
-    }
+    truncate_openai_name(&mut name, OPENAI_TOOL_NAME_MAX_LEN);
     name
+}
+
+/// Assign an OpenAI function name that no earlier tool in this shot already uses.
+///
+/// `openai_tool_name` can map two distinct MCP tools onto one sanitized string.
+/// Registration keeps the preferred name when it is free, and otherwise appends
+/// `_2`, `_3`, ... so the later tool still gets a name the model can call.
+pub fn allocate_openai_tool_name(
+    server_id: &str,
+    tool_name: &str,
+    used: &mut HashSet<String>,
+) -> String {
+    let preferred = openai_tool_name(server_id, tool_name);
+    let mut candidate = preferred.clone();
+    let mut suffix_n = 2u32;
+    while used.contains(&candidate) {
+        candidate = openai_name_with_suffix(&preferred, suffix_n);
+        suffix_n += 1;
+    }
+    used.insert(candidate.clone());
+    candidate
+}
+
+fn truncate_openai_name(name: &mut String, max_len: usize) {
+    if name.len() > max_len {
+        name.truncate(max_len);
+    }
+}
+
+fn openai_name_with_suffix(preferred: &str, n: u32) -> String {
+    let suffix = format!("_{n}");
+    if suffix.len() >= OPENAI_TOOL_NAME_MAX_LEN {
+        let mut trimmed = suffix;
+        truncate_openai_name(&mut trimmed, OPENAI_TOOL_NAME_MAX_LEN);
+        return trimmed;
+    }
+    let keep = OPENAI_TOOL_NAME_MAX_LEN - suffix.len();
+    let mut candidate: String = preferred.chars().take(keep).collect();
+    candidate.push_str(&suffix);
+    candidate
 }
 
 pub fn tools_to_openai(tools: &[McpTool]) -> Vec<Value> {
@@ -362,10 +401,131 @@ pub fn tools_to_openai(tools: &[McpTool]) -> Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": tool.openai_name,
-                    "description": format!("[{}] {}", tool.server_name, tool.description),
+                    "description": openai_tool_description(tool),
                     "parameters": tool.parameters
                 }
             })
         })
         .collect()
+}
+
+fn openai_tool_description(tool: &McpTool) -> String {
+    let detail = tool.description.trim();
+    if detail.is_empty() {
+        format!("[{} / {}]", tool.server_name, tool.name)
+    } else {
+        format!("[{} / {}] {}", tool.server_name, tool.name, detail)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn allocate_pair(
+        first_server: &str,
+        first_tool: &str,
+        second_server: &str,
+        second_tool: &str,
+    ) -> (String, String) {
+        let mut used = HashSet::new();
+        let first = allocate_openai_tool_name(first_server, first_tool, &mut used);
+        let second = allocate_openai_tool_name(second_server, second_tool, &mut used);
+        (first, second)
+    }
+
+    #[test]
+    fn punctuation_twins_on_one_server_get_distinct_names() {
+        let (dotted, underscored) = allocate_pair("abc123", "read.file", "abc123", "read_file");
+        assert_ne!(dotted, underscored);
+        assert_eq!(dotted, "abc123__read_file");
+        assert_eq!(underscored, "abc123__read_file_2");
+    }
+
+    #[test]
+    fn uuid_servers_that_share_a_short_prefix_keep_distinct_names() {
+        let (first, second) = allocate_pair(
+            "550e8400-e29b-41d4-a716-446655440000",
+            "read_file",
+            "550e8400-e29b-9999-9999-999999999999",
+            "read_file",
+        );
+        assert_ne!(first, second);
+        assert!(first.contains("550e8400_e29b_41d4"));
+        assert!(second.contains("550e8400_e29b_9999"));
+    }
+
+    #[test]
+    fn truncated_long_names_stay_unique_and_within_openai_limit() {
+        let (first, second) = allocate_pair(
+            "serverid1234",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "serverid1234",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab",
+        );
+        assert_ne!(first, second);
+        assert!(first.len() <= OPENAI_TOOL_NAME_MAX_LEN);
+        assert!(second.len() <= OPENAI_TOOL_NAME_MAX_LEN);
+    }
+
+    #[test]
+    fn later_tool_skips_a_preferred_name_that_looks_like_a_suffix() {
+        let mut used = HashSet::new();
+        let first = allocate_openai_tool_name("abc123", "read.file", &mut used);
+        let second = allocate_openai_tool_name("abc123", "read_file", &mut used);
+        let third = allocate_openai_tool_name("abc123", "read_file_2", &mut used);
+        assert_eq!(first, "abc123__read_file");
+        assert_eq!(second, "abc123__read_file_2");
+        assert_eq!(third, "abc123__read_file_2_2");
+        assert_eq!(used.len(), 3);
+    }
+
+    #[test]
+    fn openai_payload_keeps_the_allocated_name_and_original_tool_name() {
+        let mut used = HashSet::new();
+        let tools = vec![
+            McpTool {
+                server_id: "abc123".into(),
+                server_name: "files".into(),
+                name: "read.file".into(),
+                openai_name: allocate_openai_tool_name("abc123", "read.file", &mut used),
+                description: "Read a path".into(),
+                parameters: json!({"type": "object", "properties": {}}),
+            },
+            McpTool {
+                server_id: "abc123".into(),
+                server_name: "files".into(),
+                name: "read_file".into(),
+                openai_name: allocate_openai_tool_name("abc123", "read_file", &mut used),
+                description: "Read a file".into(),
+                parameters: json!({"type": "object", "properties": {}}),
+            },
+        ];
+        let encoded = tools_to_openai(&tools);
+        assert_eq!(
+            encoded[0]
+                .pointer("/function/name")
+                .and_then(|v| v.as_str()),
+            Some("abc123__read_file")
+        );
+        assert_eq!(
+            encoded[1]
+                .pointer("/function/name")
+                .and_then(|v| v.as_str()),
+            Some("abc123__read_file_2")
+        );
+        assert_eq!(
+            encoded[0]
+                .pointer("/function/description")
+                .and_then(|v| v.as_str()),
+            Some("[files / read.file] Read a path")
+        );
+        assert_eq!(
+            encoded[1]
+                .pointer("/function/description")
+                .and_then(|v| v.as_str()),
+            Some("[files / read_file] Read a file")
+        );
+    }
 }

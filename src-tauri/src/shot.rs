@@ -1,8 +1,8 @@
-use crate::mcp::{openai_tool_name, tools_to_openai, McpClient, McpTool};
+use crate::mcp::{allocate_openai_tool_name, tools_to_openai, McpClient, McpTool};
 use crate::settings::{Settings, Skill};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const MAX_TOOL_ROUNDS: usize = 5;
@@ -62,6 +62,7 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
 
     let mut clients: HashMap<String, McpClient> = HashMap::new();
     let mut tools: Vec<McpTool> = Vec::new();
+    let mut used_openai_names: HashSet<String> = HashSet::new();
     let mut tool_trace: Vec<String> = Vec::new();
 
     for server in settings.mcp_servers.iter().filter(|s| s.enabled) {
@@ -89,7 +90,11 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
                         tools.push(McpTool {
                             server_id: server.id.clone(),
                             server_name: server.name.clone(),
-                            openai_name: openai_tool_name(&server.id, &name),
+                            openai_name: allocate_openai_tool_name(
+                                &server.id,
+                                &name,
+                                &mut used_openai_names,
+                            ),
                             name,
                             description,
                             parameters,
