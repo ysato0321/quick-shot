@@ -1,4 +1,4 @@
-use crate::mcp::{allocate_openai_tool_name, tools_to_openai, McpClient, McpTool};
+use crate::mcp::{allocate_openai_tool_name, tool_is_allowed, tools_to_openai, McpClient, McpTool};
 use crate::settings::{Settings, Skill};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -74,8 +74,12 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
                             .get("name")
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
+                            .trim()
                             .to_string();
                         if name.is_empty() {
+                            continue;
+                        }
+                        if !tool_is_allowed(server, &name) {
                             continue;
                         }
                         let description = item
@@ -198,7 +202,19 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
             let args: Value = serde_json::from_str(args_raw).unwrap_or_else(|_| json!({}));
 
             let result_text = if let Some(tool) = tools.iter().find(|t| t.openai_name == fn_name) {
-                if let Some(client) = clients.get_mut(&tool.server_id) {
+                let allowed = settings
+                    .mcp_servers
+                    .iter()
+                    .find(|server| server.id == tool.server_id)
+                    .map(|server| tool_is_allowed(server, &tool.name))
+                    .unwrap_or(false);
+                if !allowed {
+                    tool_trace.push(format!(
+                        "{} / {} → 不許可のため実行しません",
+                        tool.server_name, tool.name
+                    ));
+                    format!("ツール「{}」は許可されていません", tool.name)
+                } else if let Some(client) = clients.get_mut(&tool.server_id) {
                     match client.call_tool(&tool.name, args).await {
                         Ok(text) => {
                             tool_trace.push(format!("{} / {} → 完了", tool.server_name, tool.name));

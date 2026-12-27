@@ -3,9 +3,19 @@ mod models;
 mod settings;
 mod shot;
 
-use settings::Settings;
+use mcp::{fetch_server_tools, merge_tool_permissions};
+use serde::Serialize;
+use settings::{McpServer, McpToolPermission, Settings};
 use shot::{ShotRequest, ShotResult};
 use tauri::AppHandle;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedMcpTool {
+    name: String,
+    description: String,
+    allowed: bool,
+}
 
 #[tauri::command]
 fn load_settings(app: AppHandle) -> Result<Settings, String> {
@@ -28,6 +38,19 @@ async fn list_models(base_url: String, api_key: String) -> Result<Vec<String>, S
     models::list_models(&base_url, &api_key).await
 }
 
+#[tauri::command]
+async fn list_mcp_tools(server: McpServer) -> Result<Vec<ListedMcpTool>, String> {
+    let listed = fetch_server_tools(&server).await?;
+    Ok(merge_tool_permissions(&server.tools, &listed)
+        .into_iter()
+        .map(|tool: McpToolPermission| ListedMcpTool {
+            name: tool.name,
+            description: tool.description,
+            allowed: tool.allowed,
+        })
+        .collect())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -37,7 +60,8 @@ pub fn run() {
             load_settings,
             save_settings,
             run_shot,
-            list_models
+            list_models,
+            list_mcp_tools
         ])
         .run(tauri::generate_context!())
         .expect("error while running quick-shot");

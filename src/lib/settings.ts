@@ -1,5 +1,7 @@
+import { normalizeToolPermissions } from "./mcp-tools.ts";
 import {
   defaultSettings,
+  type McpServer,
   type Settings,
   type ThemePreference,
 } from "./types.ts";
@@ -24,7 +26,9 @@ export function normalizeSettings(raw: unknown): Settings {
     ...(input as Partial<Settings>),
     skills: Array.isArray(input.skills) ? (input.skills as Settings["skills"]) : defaults.skills,
     mcpServers: Array.isArray(input.mcpServers)
-      ? (input.mcpServers as Settings["mcpServers"])
+      ? input.mcpServers
+          .map(normalizeMcpServer)
+          .filter((server): server is McpServer => server !== null)
       : defaults.mcpServers,
     availableModels: Array.isArray(input.availableModels)
       ? input.availableModels.filter((item): item is string => typeof item === "string")
@@ -42,6 +46,25 @@ export function normalizeSettings(raw: unknown): Settings {
   merged.fontSize = Math.min(22, Math.max(12, Number(merged.fontSize) || defaults.fontSize));
   merged.sendKey = merged.sendKey === "mod-enter" ? "mod-enter" : "enter";
   return merged;
+}
+
+function normalizeMcpServer(raw: unknown): McpServer | null {
+  if (!raw || typeof raw !== "object") return null;
+  const input = raw as Record<string, unknown>;
+  const transport = input.transport === "http" ? "http" : "stdio";
+  return {
+    id: typeof input.id === "string" ? input.id : "",
+    name: typeof input.name === "string" ? input.name : "",
+    enabled: input.enabled !== false,
+    transport,
+    command: typeof input.command === "string" ? input.command : "",
+    args: Array.isArray(input.args)
+      ? input.args.filter((item): item is string => typeof item === "string")
+      : [],
+    env: typeof input.env === "string" ? input.env : "",
+    url: typeof input.url === "string" ? input.url : "",
+    tools: normalizeToolPermissions(input.tools),
+  };
 }
 
 export function canFetchModels(baseUrl: string, apiKey: string): boolean {

@@ -12,6 +12,8 @@ import {
   IconSliders,
   IconTrash,
 } from "./icons";
+import { listMcpTools } from "./lib/backend";
+import { canFetchMcpTools, mergeListedTools, setToolAllowed } from "./lib/mcp-tools";
 import { canFetchModels, modelSelectOptions } from "./lib/settings";
 import { parseSkillMarkdown } from "./lib/skill";
 import {
@@ -45,7 +47,7 @@ type Props = {
   updateStatus: string;
   updateBusy: boolean;
   onFetchModels: () => void;
-  onSave: () => void;
+  onSave: (next?: Settings) => void;
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
 };
@@ -80,6 +82,9 @@ export default function SettingsView({
   const [showKey, setShowKey] = useState(false);
   const [skillSnapshot, setSkillSnapshot] = useState<Skill | null>(null);
   const [mcpSnapshot, setMcpSnapshot] = useState<McpServer | null>(null);
+  const [mcpToolsBusy, setMcpToolsBusy] = useState(false);
+  const [mcpToolsError, setMcpToolsError] = useState("");
+  const [mcpToolsStatus, setMcpToolsStatus] = useState("");
 
   function updateSkill(id: string, patch: Partial<Skill>) {
     setDraft((current) => ({
@@ -135,10 +140,77 @@ export default function SettingsView({
       args: [],
       env: "",
       url: "",
+      tools: [],
     };
     setDraft((current) => ({ ...current, mcpServers: [...current.mcpServers, server] }));
     setSelectedMcpId(server.id);
     setMcpSnapshot(server);
+    setMcpToolsError("");
+    setMcpToolsStatus("");
+  }
+
+  async function fetchSelectedMcpTools(server: McpServer): Promise<McpServer> {
+    if (!canFetchMcpTools(server)) {
+      throw new Error(
+        server.transport === "http" ? "URL を入れてからツール一覧を取得してください" : "コマンドを入れてからツール一覧を取得してください",
+      );
+    }
+    const listed = await listMcpTools(server);
+    const tools = mergeListedTools(server.tools, listed);
+    const next = { ...server, tools };
+    updateMcp(server.id, { tools });
+    return next;
+  }
+
+  async function refreshMcpTools() {
+    if (!selectedMcp) return;
+    setMcpToolsBusy(true);
+    setMcpToolsError("");
+    setMcpToolsStatus("");
+    try {
+      const next = await fetchSelectedMcpTools(selectedMcp);
+      setMcpToolsStatus(
+        next.tools.length === 0
+          ? "ツールは見つかりませんでした。新しく見つかったツールは不許可のままです。"
+          : `${next.tools.length} 件のツールを読み込みました。新しく見つかったツールは不許可です。`,
+      );
+    } catch (err: unknown) {
+      setMcpToolsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMcpToolsBusy(false);
+    }
+  }
+
+  async function saveMcp() {
+    if (!selectedMcp) {
+      onSave();
+      return;
+    }
+    setMcpToolsBusy(true);
+    setMcpToolsError("");
+    setMcpToolsStatus("");
+    let nextDraft = draft;
+    try {
+      if (canFetchMcpTools(selectedMcp)) {
+        const listed = await listMcpTools(selectedMcp);
+        const tools = mergeListedTools(selectedMcp.tools, listed);
+        nextDraft = {
+          ...draft,
+          mcpServers: draft.mcpServers.map((server) =>
+            server.id === selectedMcp.id ? { ...server, tools } : server,
+          ),
+        };
+        setDraft(nextDraft);
+      }
+      onSave(nextDraft);
+    } catch (err: unknown) {
+      setMcpToolsError(
+        `${err instanceof Error ? err.message : String(err)}\nサーバー設定は保存します。一覧を取得できるまで、このサーバーのツールは実行しません。`,
+      );
+      onSave(nextDraft);
+    } finally {
+      setMcpToolsBusy(false);
+    }
   }
 
   function updateMcp(id: string, patch: Partial<McpServer>) {
@@ -265,7 +337,7 @@ export default function SettingsView({
                     >
                       キャンセル
                     </button>
-                    <button type="button" className="primary" onClick={onSave}>
+                    <button type="button" className="primary" onClick={() => onSave()}>
                       <IconCheck size={14} /> 保存
                     </button>
                   </div>
@@ -303,6 +375,8 @@ export default function SettingsView({
                     onClick={() => {
                       setSelectedMcpId(server.id);
                       setMcpSnapshot(server);
+                      setMcpToolsError("");
+                      setMcpToolsStatus("");
                     }}
                   >
                     <IconPlug size={16} />
@@ -316,7 +390,7 @@ export default function SettingsView({
               </div>
               <p className="note">
                 <IconInfo size={14} />
-                送信時に登録済みサーバーのツールをモデルに渡します。
+                許可したツールだけを、送信時にモデルへ渡します。
               </p>
             </aside>
             {selectedMcp ? (
@@ -397,6 +471,50 @@ export default function SettingsView({
                     />
                   </label>
                 )}
+                <div className="tool-permissions">
+                  <div className="model-fetch-row row">
+                    <strong>ツールの許可</strong>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => void refreshMcpTools()}
+                      disabled={mcpToolsBusy || !canFetchMcpTools(selectedMcp)}
+                    >
+                      {mcpToolsBusy ? "取得中…" : "ツール一覧を取得"}
+                    </button>
+                  </div>
+                  <p className="hint">
+                    登録時と再取得時に一覧を読み込みます。新しく見つかったツールは不許可です。許可したものだけモデルに渡し、不許可の呼び出しは実行しません。
+                  </p>
+                  {mcpToolsError && <p className="error-line">{mcpToolsError}</p>}
+                  {mcpToolsStatus && <p className="ok-line">{mcpToolsStatus}</p>}
+                  {selectedMcp.tools.length === 0 ? (
+                    <p className="hint">まだツール一覧がありません。取得できるまで、このサーバーのツールは実行しません。</p>
+                  ) : (
+                    <ul className="tool-permission-list">
+                      {selectedMcp.tools.map((tool) => (
+                        <li key={tool.name} className="tool-permission">
+                          <label className="check">
+                            <input
+                              type="checkbox"
+                              checked={tool.allowed}
+                              onChange={(event) =>
+                                updateMcp(selectedMcp.id, {
+                                  tools: setToolAllowed(selectedMcp.tools, tool.name, event.target.checked),
+                                })
+                              }
+                            />
+                            <span>
+                              <strong>{tool.name}</strong>
+                              <small>{tool.allowed ? "許可" : "不許可"}</small>
+                            </span>
+                          </label>
+                          {tool.description && <p className="hint">{tool.description}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 <p className="note">
                   <IconInfo size={14} />
                   ツール呼び出しは最大5ラウンドまで自動処理し、最終テキスト応答だけを結果に表示します。
@@ -434,7 +552,7 @@ export default function SettingsView({
                     >
                       キャンセル
                     </button>
-                    <button type="button" className="primary" onClick={onSave}>
+                    <button type="button" className="primary" onClick={() => void saveMcp()} disabled={mcpToolsBusy}>
                       <IconCheck size={14} /> 保存
                     </button>
                   </div>
@@ -454,7 +572,7 @@ export default function SettingsView({
               <h1>API と一般</h1>
               <p>OpenAI 互換 API への接続と、アプリの表示・送信方法を設定します。</p>
             </div>
-            <button type="button" className="primary" onClick={onSave}>
+            <button type="button" className="primary" onClick={() => onSave()}>
               <IconCheck size={14} /> 変更を保存
             </button>
           </header>

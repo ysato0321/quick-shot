@@ -55,6 +55,49 @@ test("migrates the old darkMode flag and defaults new installs to system theme",
   assert.equal(defaultSettings().theme, "system");
 });
 
+test("loads legacy MCP servers with an empty denied tool list", () => {
+  const settings = normalizeSettings({
+    mcpServers: [
+      {
+        id: "s1",
+        name: "files",
+        enabled: true,
+        transport: "stdio",
+        command: "mcp-files",
+        args: [],
+        env: "",
+        url: "",
+      },
+    ],
+  });
+  assert.deepEqual(settings.mcpServers[0]?.tools, []);
+});
+
+test("keeps saved MCP tool allow flags and defaults unknown flags to denied", () => {
+  const settings = normalizeSettings({
+    mcpServers: [
+      {
+        id: "s1",
+        name: "files",
+        enabled: true,
+        transport: "stdio",
+        command: "mcp-files",
+        args: [],
+        env: "",
+        url: "",
+        tools: [
+          { name: "read_file", allowed: true },
+          { name: "write_file", description: "Write" },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(settings.mcpServers[0]?.tools, [
+    { name: "read_file", description: "", allowed: true },
+    { name: "write_file", description: "Write", allowed: false },
+  ]);
+});
+
 test("resolves system theme from the OS preference", () => {
   assert.equal(resolveTheme("system", true), "dark");
   assert.equal(resolveTheme("system", false), "light");

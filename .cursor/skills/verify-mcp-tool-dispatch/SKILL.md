@@ -19,7 +19,7 @@ Rerun this skill if the diff touches any of:
 
 - `src-tauri/src/mcp.rs`: `openai_tool_name`, `allocate_openai_tool_name`, `tools_to_openai`, `McpTool`
 - `src-tauri/src/shot.rs`: `run_shot` tool collection (`allocate_openai_tool_name(&server.id, &name, &mut used_openai_names)`), the lookup `tools.iter().find(|t| t.openai_name == fn_name)`, or `client.call_tool(&tool.name, args)`
-- `src-tauri/src/settings.rs`: `McpServer` fields, especially `id`
+- `src-tauri/src/settings.rs`: `McpServer` fields, especially `id` and `tools`
 
 Skip the rerun when none of those files or functions changed.
 

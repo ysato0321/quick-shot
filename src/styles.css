@@ -531,6 +531,11 @@ button:disabled {
   color: var(--danger);
 }
 
+.error-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .error-box {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -655,6 +660,37 @@ button:disabled {
 }
 
 .empty-editor {
+  color: var(--muted);
+}
+
+.tool-permissions,
+.tool-permission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tool-permission-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tool-permission {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.tool-permission .check span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tool-permission .check small {
   color: var(--muted);
 }
 

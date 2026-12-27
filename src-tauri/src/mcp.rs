@@ -1,4 +1,4 @@
-use crate::settings::McpServer;
+use crate::settings::{McpServer, McpToolPermission};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
@@ -418,9 +418,89 @@ fn openai_tool_description(tool: &McpTool) -> String {
     }
 }
 
+/// A tool is callable only when the saved list marks that exact name allowed.
+/// Missing, unknown, or newly discovered names are denied.
+pub fn tool_is_allowed(server: &McpServer, tool_name: &str) -> bool {
+    if tool_name.is_empty() {
+        return false;
+    }
+    server
+        .tools
+        .iter()
+        .any(|tool| tool.name == tool_name && tool.allowed)
+}
+
+pub fn listed_tool_summaries(listed: &[Value]) -> Vec<(String, String)> {
+    let mut tools = Vec::new();
+    let mut seen = HashSet::new();
+    for item in listed {
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() || !seen.insert(name.clone()) {
+            continue;
+        }
+        let description = item
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        tools.push((name, description));
+    }
+    tools
+}
+
+/// Keep prior allow/deny choices, add newly listed tools as denied, and retain
+/// saved tools that disappeared so a later reappearance keeps the old choice.
+pub fn merge_tool_permissions(
+    existing: &[McpToolPermission],
+    listed: &[(String, String)],
+) -> Vec<McpToolPermission> {
+    let previous: HashMap<&str, &McpToolPermission> = existing
+        .iter()
+        .map(|tool| (tool.name.as_str(), tool))
+        .collect();
+    let mut merged = Vec::new();
+    let mut seen = HashSet::new();
+    for (name, description) in listed {
+        let name = name.trim();
+        if name.is_empty() || !seen.insert(name.to_string()) {
+            continue;
+        }
+        let allowed = previous.get(name).map(|tool| tool.allowed).unwrap_or(false);
+        merged.push(McpToolPermission {
+            name: name.to_string(),
+            description: description.clone(),
+            allowed,
+        });
+    }
+    for tool in existing {
+        let name = tool.name.trim();
+        if name.is_empty() || !seen.insert(name.to_string()) {
+            continue;
+        }
+        merged.push(McpToolPermission {
+            name: name.to_string(),
+            description: tool.description.clone(),
+            allowed: tool.allowed,
+        });
+    }
+    merged
+}
+
+pub async fn fetch_server_tools(server: &McpServer) -> Result<Vec<(String, String)>, String> {
+    let mut client = McpClient::connect(server).await?;
+    let listed = client.list_tools().await?;
+    Ok(listed_tool_summaries(&listed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::McpToolPermission;
     use serde_json::json;
 
     fn allocate_pair(
@@ -526,6 +606,86 @@ mod tests {
                 .pointer("/function/description")
                 .and_then(|v| v.as_str()),
             Some("[files / read_file] Read a file")
+        );
+    }
+
+    fn sample_server(tools: Vec<McpToolPermission>) -> McpServer {
+        McpServer {
+            id: "s1".into(),
+            name: "files".into(),
+            enabled: true,
+            transport: "stdio".into(),
+            command: "mcp-files".into(),
+            args: Vec::new(),
+            env: String::new(),
+            url: String::new(),
+            tools,
+        }
+    }
+
+    #[test]
+    fn newly_listed_tools_default_to_denied_and_keep_prior_choices() {
+        let existing = vec![
+            McpToolPermission {
+                name: "read_file".into(),
+                description: "old".into(),
+                allowed: true,
+            },
+            McpToolPermission {
+                name: "gone".into(),
+                description: "kept".into(),
+                allowed: true,
+            },
+        ];
+        let listed = vec![
+            ("read_file".into(), "Read a file".into()),
+            ("write_file".into(), "Write a file".into()),
+        ];
+        let merged = merge_tool_permissions(&existing, &listed);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].name, "read_file");
+        assert!(merged[0].allowed);
+        assert_eq!(merged[0].description, "Read a file");
+        assert_eq!(merged[1].name, "write_file");
+        assert!(!merged[1].allowed);
+        assert_eq!(merged[2].name, "gone");
+        assert!(merged[2].allowed);
+    }
+
+    #[test]
+    fn unknown_or_unlisted_tools_are_not_allowed() {
+        let server = sample_server(vec![McpToolPermission {
+            name: "read_file".into(),
+            description: String::new(),
+            allowed: true,
+        }]);
+        assert!(tool_is_allowed(&server, "read_file"));
+        assert!(!tool_is_allowed(&server, "write_file"));
+        assert!(!tool_is_allowed(&server, ""));
+        assert!(!tool_is_allowed(&sample_server(Vec::new()), "read_file"));
+        let denied = sample_server(vec![McpToolPermission {
+            name: "read_file".into(),
+            description: String::new(),
+            allowed: false,
+        }]);
+        assert!(!tool_is_allowed(&denied, "read_file"));
+    }
+
+    #[test]
+    fn listed_summaries_skip_empty_and_duplicate_names() {
+        let listed = vec![
+            json!({"name": "read_file", "description": "Read"}),
+            json!({"name": "", "description": "skip"}),
+            json!({"name": "read_file", "description": "dup"}),
+            json!({"description": "no name"}),
+            json!({"name": "write_file"}),
+        ];
+        assert_eq!(
+            listed_tool_summaries(&listed),
+            vec![
+                ("read_file".into(), "Read".into()),
+                ("write_file".into(), String::new()),
+            ]
         );
     }
 }
