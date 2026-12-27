@@ -1001,6 +1001,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 name = "verify-mcp-tool-names"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
