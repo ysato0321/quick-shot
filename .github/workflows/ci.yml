@@ -10,6 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  rust-audit:
+    name: Cargo dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit Cargo.lock
+        run: cargo audit --file src-tauri/Cargo.lock
+
   test:
     name: Automated tests
     runs-on: ubuntu-latest
