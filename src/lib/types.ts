@@ -78,8 +78,9 @@ export type ResultCard = {
   createdAt: string;
 };
 
-export const MAX_FILES = 5;
+export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_TOTAL_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 export const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22] as const;
 
 export function defaultSettings(): Settings {

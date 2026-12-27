@@ -221,6 +221,27 @@ try {
     assert.equal(await page.locator(".chips").count(), 0);
   });
 
+  await step("添付は10ファイルまで追加でき、11枚目は拒否される", async () => {
+    const fileInput = page.locator('input[type="file"]');
+    const smallFiles = (count, prefix) =>
+      Array.from({ length: count }, (_, index) => ({
+        name: `${prefix}-${index}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from("a"),
+      }));
+    await fileInput.setInputFiles(smallFiles(10, "limit"));
+    await page.locator(".chips li").nth(9).waitFor();
+    assert.equal(await page.locator(".chips li").count(), 10);
+    assert.equal(await page.getByRole("button", { name: "添付", exact: true }).isDisabled(), true);
+    await page.getByText("ファイルをドロップ / テキスト・画像・最大10ファイル・合計100 MBまで").waitFor();
+    await fileInput.setInputFiles(smallFiles(1, "extra"));
+    await sees("添付は最大10ファイルです");
+    assert.equal(await page.locator(".chips li").count(), 10);
+    await page.locator(".chips li").last().getByRole("button").click();
+    await fileInput.setInputFiles(smallFiles(1, "replacement"));
+    await page.locator(".chips").getByText("replacement-0.txt").waitFor();
+  });
+
   await step("API が落ちているとエラーになり、復旧後に再試行できる", async () => {
     await stop(mock);
     await prompt.fill("RETRY-MARKER");

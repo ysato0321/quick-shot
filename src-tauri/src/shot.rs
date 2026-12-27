@@ -8,8 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const MAX_TOOL_ROUNDS: usize = 5;
-const MAX_FILES: usize = 5;
+const MAX_FILES: usize = 10;
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 /// `MAX_FILE_BYTES` を標準 base64（パディング付き）にしたときの最大文字数。
 const MAX_IMAGE_BASE64_CHARS: usize = (MAX_FILE_BYTES as usize).div_ceil(3) * 4;
 
@@ -256,22 +257,30 @@ fn resolve_model(settings: &Settings, skill: &Skill, requested_model: &str) -> S
 
 fn validate_attachments(attachments: &[AttachmentIn]) -> Result<(), String> {
     if attachments.len() > MAX_FILES {
-        return Err("添付は最大5ファイルです".into());
+        return Err("添付は最大10ファイルです".into());
     }
+    let mut total_bytes = 0u64;
     for file in attachments {
+        let mut bytes = 0u64;
         if let Some(body) = &file.text {
-            if body.len() as u64 > MAX_FILE_BYTES {
+            bytes = body.len() as u64;
+            if bytes > MAX_FILE_BYTES {
                 return Err(format!("「{}」は 10MB を超えています", file.name));
             }
         }
         if let Some(b64) = &file.image_base64 {
-            validate_image_base64(&file.name, b64)?;
+            let decoded = validate_image_base64(&file.name, b64)?;
+            bytes = decoded.len() as u64;
+        }
+        total_bytes += bytes;
+        if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
+            return Err("添付の合計は 100MB までです".into());
         }
     }
     Ok(())
 }
 
-fn validate_image_base64(name: &str, b64: &str) -> Result<(), String> {
+fn validate_image_base64(name: &str, b64: &str) -> Result<Vec<u8>, String> {
     if b64.len() > MAX_IMAGE_BASE64_CHARS {
         return Err(format!("「{}」は 10MB を超えています", name));
     }
@@ -281,7 +290,7 @@ fn validate_image_base64(name: &str, b64: &str) -> Result<(), String> {
     if decoded.len() as u64 > MAX_FILE_BYTES {
         return Err(format!("「{}」は 10MB を超えています", name));
     }
-    Ok(())
+    Ok(decoded)
 }
 
 fn build_messages(skill_content: &str, request: &ShotRequest) -> Result<Vec<Value>, String> {
@@ -463,19 +472,38 @@ mod tests {
     }
 
     #[test]
-    fn rejects_more_than_five_files() {
-        let files: Vec<_> = (0..6)
+    fn rejects_more_than_ten_files() {
+        let files: Vec<_> = (0..11)
             .map(|i| text_file(&format!("{i}.txt"), 1, "a".into()))
             .collect();
         let err = validate_attachments(&files).unwrap_err();
-        assert_eq!(err, "添付は最大5ファイルです");
+        assert_eq!(err, "添付は最大10ファイルです");
     }
 
     #[test]
-    fn accepts_five_small_files() {
-        let files: Vec<_> = (0..5)
+    fn accepts_ten_small_files() {
+        let files: Vec<_> = (0..10)
             .map(|i| text_file(&format!("{i}.txt"), 1, "a".into()))
             .collect();
+        assert!(validate_attachments(&files).is_ok());
+    }
+
+    #[test]
+    fn accepts_ten_images_at_eight_megabytes_each() {
+        let encoded = STANDARD.encode(vec![0u8; 8 * 1024 * 1024]);
+        let files: Vec<_> = (0..10)
+            .map(|i| image_file(&format!("{i}.png"), 8 * 1024 * 1024, encoded.clone()))
+            .collect();
+        assert!(validate_attachments(&files).is_ok());
+    }
+
+    #[test]
+    fn accepts_ten_files_at_the_one_hundred_megabyte_total_limit() {
+        let encoded = STANDARD.encode(vec![0u8; MAX_FILE_BYTES as usize]);
+        let files: Vec<_> = (0..10)
+            .map(|i| image_file(&format!("{i}.png"), MAX_FILE_BYTES, encoded.clone()))
+            .collect();
+        assert_eq!(10 * MAX_FILE_BYTES, MAX_TOTAL_ATTACHMENT_BYTES);
         assert!(validate_attachments(&files).is_ok());
     }
 

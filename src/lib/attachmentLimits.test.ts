@@ -5,7 +5,11 @@ import {
   utf8ByteLength,
   validateAttachments,
 } from "./attachmentLimits.ts";
-import { MAX_FILE_BYTES, type AttachmentPayload } from "./types.ts";
+import {
+  MAX_FILE_BYTES,
+  MAX_TOTAL_ATTACHMENT_BYTES,
+  type AttachmentPayload,
+} from "./types.ts";
 
 function textFile(name: string, size: number, text: string): AttachmentPayload {
   return { name, mime: "text/plain", size, text };
@@ -79,12 +83,29 @@ test("rejects invalid base64", () => {
   );
 });
 
-test("rejects more than five attachments", () => {
-  const files = Array.from({ length: 6 }, (_, index) => textFile(`${index}.txt`, 1, "a"));
-  assert.equal(validateAttachments(files), "添付は最大5ファイルです");
+test("rejects more than ten attachments", () => {
+  const files = Array.from({ length: 11 }, (_, index) => textFile(`${index}.txt`, 1, "a"));
+  assert.equal(validateAttachments(files), "添付は最大10ファイルです");
 });
 
-test("accepts five small attachments", () => {
-  const files = Array.from({ length: 5 }, (_, index) => textFile(`${index}.txt`, 1, "a"));
+test("accepts ten small attachments", () => {
+  const files = Array.from({ length: 10 }, (_, index) => textFile(`${index}.txt`, 1, "a"));
+  assert.equal(validateAttachments(files), undefined);
+});
+
+test("accepts ten images at eight megabytes each", () => {
+  const imageBase64 = encodeBase64(new Uint8Array(8 * 1024 * 1024));
+  const files = Array.from({ length: 10 }, (_, index) =>
+    imageFile(`${index}.png`, 8 * 1024 * 1024, imageBase64),
+  );
+  assert.equal(validateAttachments(files), undefined);
+});
+
+test("accepts ten attachments at the one hundred megabyte total limit", () => {
+  const imageBase64 = encodeBase64(new Uint8Array(MAX_FILE_BYTES));
+  const files = Array.from({ length: 10 }, (_, index) =>
+    imageFile(`${index}.png`, MAX_FILE_BYTES, imageBase64),
+  );
+  assert.equal(10 * MAX_FILE_BYTES, MAX_TOTAL_ATTACHMENT_BYTES);
   assert.equal(validateAttachments(files), undefined);
 });
