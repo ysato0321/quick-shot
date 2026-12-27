@@ -69,17 +69,15 @@ macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bu
 
 Windows の NSIS インストーラーは、`src-tauri/windows/hooks.nsh` で旧名 `quick-shot` のインストールとショートカットを QuickShot へ移します。このフックは実行ファイル名 `quick-shot.exe` を前提にしています。MSI の `upgradeCode` も旧名から作った値に固定しています。
 
-## リリース用の self-hosted ランナー
+## リリース用のランナー
 
-Release ワークフローでは、インストーラーを次のラベルの self-hosted ランナーでビルドします。GitHub Actions のランナー一覧をこの変更時には取得できなかったので、既定のラベルを使っています。
+Release ワークフローでは、インストーラーを次の GitHub-hosted ランナーでビルドします。
 
-- Windows x64: `self-hosted`, `Windows`, `X64`
-- macOS Apple Silicon: `self-hosted`, `macOS`, `ARM64`
+- Windows x64: `windows-latest`
+- macOS Apple Silicon: `macos-latest`
 
-ランナーには、Tauri 2 のデスクトップビルドに必要なものが入っている必要があります。
+Node.js 22 と Rust（stable）はワークフローの中で用意します。macOS は `aarch64-apple-darwin` 向けにビルドします。
 
-- 共通: Git、Node.js 22、Rust（stable）
-- macOS: Xcode Command Line Tools
-- Windows: Visual Studio の C++ ビルドツール、WebView2、Git for Windows（bash）
+Release ワークフローでは npm と Rust のキャッシュを使いません。リリースはタグを ref にして動くので、保存したキャッシュは次のタグの実行から読めません。
 
-タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu のままです。PR の CI は `src-tauri` の形式確認、Clippy、テストと、MCP ツール名の検証スクリプトも回します。
+タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu です。PR の CI は `src-tauri` の形式確認、Clippy、テストと、MCP ツール名の検証スクリプトも回します。
