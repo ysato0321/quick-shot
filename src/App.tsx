@@ -14,6 +14,7 @@ import {
 } from "./icons";
 import { filesToAttachments } from "./lib/attachments";
 import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
+import { droppedPathAttachments, droppedPaths } from "./lib/drag-drop-paths";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { settingsEndpointError } from "./lib/endpoint-url";
 import { modelSelectOptions, resolveTheme } from "./lib/settings";
@@ -56,6 +57,7 @@ export default function App() {
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const [attachError, setAttachError] = useState("");
+  const [dragging, setDragging] = useState(false);
   const [cards, setCards] = useState<ResultCard[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<SettingsTab>("skills");
@@ -77,6 +79,46 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const availableUpdateRef = useRef<AppUpdate | null>(null);
+  const attachmentsRef = useRef<AttachmentPayload[]>([]);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    // macOS の WKWebView は Finder からのファイルドロップを DOM に渡さない。
+    // Tauri のネイティブイベントでパスを受け取り、既存の添付制限を通す。
+    // ブラウザプレビューでは DOM のドロップイベントを使う。
+    void import("@tauri-apps/api/webview")
+      .then(({ getCurrentWebview }) =>
+        getCurrentWebview().onDragDropEvent(({ payload }) => {
+          if (payload.type === "drop") {
+            setDragging(false);
+            const paths = droppedPaths(payload);
+            if (!paths) return;
+            void addDroppedPaths(paths);
+          } else if (payload.type === "enter" || payload.type === "over") {
+            setDragging(true);
+          } else if (payload.type === "leave") {
+            setDragging(false);
+          }
+        }),
+      )
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch((error: unknown) => {
+        setAttachError(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     void loadSettings()
@@ -223,7 +265,17 @@ export default function App() {
   async function addFiles(list: FileList | File[]) {
     const files = Array.from(list);
     if (files.length === 0) return;
-    const result = await filesToAttachments(files, attachments.length);
+    const result = await filesToAttachments(files, attachmentsRef.current.length);
+    if (result.error) {
+      setAttachError(result.error);
+      return;
+    }
+    setAttachError("");
+    setAttachments((current) => [...current, ...result.attachments]);
+  }
+
+  async function addDroppedPaths(paths: string[]) {
+    const result = await droppedPathAttachments(paths, attachmentsRef.current.length);
     if (result.error) {
       setAttachError(result.error);
       return;
@@ -496,11 +548,19 @@ export default function App() {
           ) : (
             <>
               <section
-                className="composer"
+                className={`composer${dragging ? " dragging" : ""}`}
+                onDragEnter={(event) => {
+                  event.preventDefault();
+                  setDragging(true);
+                }}
                 onDragOver={(event) => event.preventDefault()}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+                }}
                 onDrop={(event) => {
                   event.preventDefault();
-                  void addFiles(event.dataTransfer.files);
+                  setDragging(false);
+                  if (!isTauri()) void addFiles(event.dataTransfer.files);
                 }}
               >
                 <div className="composer-card">
@@ -591,7 +651,7 @@ export default function App() {
                     >
                       <IconPaperclip size={14} /> 添付
                     </button>
-                    <span className="hint">テキスト・画像 / 最大5ファイル・10 MBまで</span>
+                    <span className="hint">ファイルをドロップ / テキスト・画像・最大5ファイル・10 MBまで</span>
                     <div className="composer-actions">
                       <button type="button" className="ghost" onClick={() => void pasteAndSend()}>
                         <IconCopy size={14} /> ペーストして送信
