@@ -59,17 +59,8 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
-      - name: Check formatting
-        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
-
-      - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
-      - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-
-      - name: Verify MCP tool dispatch names
-        run: ./scripts/verify-mcp-tool-dispatch.sh
+      - name: Run Rust checks
+        run: ./scripts/check.sh rust
 
   test:
     name: Automated tests
@@ -88,11 +79,5 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run automated tests
-        run: npm test
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Check production frontend against CSP
-        run: npm run check:dist
+      - name: Run frontend checks
+        run: ./scripts/check.sh frontend

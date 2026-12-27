@@ -32,7 +32,13 @@ Base URL と、HTTP 接続の MCP URL は HTTPS だけを送ります。例外�
 
 ## ビルド番号
 
-macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。`npm run build` のたびに `scripts/bump-bundle-version.mjs` がこの値を 1 増やします。増えた値はそのままコミットします。
+macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。リリースの準備で `npm run bump:bundle` を実行すると、この値が 1 増えます。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
+
+## 自動検査
+
+検査は `scripts/check.sh` にまとめています。CI と、Claude Code の Stop フック（`.claude/hooks/stop-check.mjs`）が同じスクリプトを呼びます。Stop フックは、`main` から変更があるときだけ動きます。検査が失敗すると結果を Claude に戻して修正を続けさせ、3回戻しても通らなければ、その旨を表示して終了します。
+
+`.claude/settings.json` の deny ルールは、エージェントによるマージ、タグの push、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。コマンドの書き方によってはすり抜けるので、`main` の保護は GitHub 側の設定で行います。
 
 ## アプリ名と識別子
 

@@ -30,9 +30,11 @@ function fixture(bundleVersion: unknown): string {
   return `${JSON.stringify({ version: "1.0.0", bundle: { macOS: { bundleVersion } } }, null, 2)}\n`;
 }
 
-test("npm run build bumps bundleVersion first", () => {
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: { build: string } };
-  assert.equal(pkg.scripts.build.split("&&")[0].trim(), `node ${script}`);
+test("only npm run bump:bundle changes bundleVersion", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const bumping = Object.keys(pkg.scripts).filter((name) => /bump/.test(pkg.scripts[name]));
+  assert.deepEqual(bumping, ["bump:bundle"]);
+  assert.equal(pkg.scripts["bump:bundle"], `node ${script}`);
 });
 
 test("bundleVersion is an integer string", () => {

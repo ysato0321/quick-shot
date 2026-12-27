@@ -42,9 +42,9 @@ npm run dev
 テスト:
 
 ```bash
-npm test
-npm run build
-npm run check:dist
+./scripts/check.sh
 ```
+
+フロントエンドの検査に加えて、Rust 側を変更しているときは Rust の検査も行います。すべて実行するには `./scripts/check.sh all` を使います。
 
 開発中に知っておくことは [docs/devnote.md](docs/devnote.md) にあります。
