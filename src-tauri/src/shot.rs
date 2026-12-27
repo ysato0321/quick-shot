@@ -1,5 +1,6 @@
 use crate::mcp::{allocate_openai_tool_name, tool_is_allowed, tools_to_openai, McpClient, McpTool};
 use crate::settings::{Settings, Skill};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -8,12 +9,16 @@ use std::time::Duration;
 const MAX_TOOL_ROUNDS: usize = 5;
 const MAX_FILES: usize = 5;
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// `MAX_FILE_BYTES` を標準 base64（パディング付き）にしたときの最大文字数。
+const MAX_IMAGE_BASE64_CHARS: usize = (MAX_FILE_BYTES as usize).div_ceil(3) * 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentIn {
     pub name: String,
     pub mime: String,
+    /// フロントが表示用に載せる値。受理の根拠には使わない。
+    #[allow(dead_code)]
     pub size: u64,
     pub text: Option<String>,
     pub image_base64: Option<String>,
@@ -37,14 +42,7 @@ pub struct ShotResult {
 }
 
 pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotResult, String> {
-    if request.attachments.len() > MAX_FILES {
-        return Err("添付は最大5ファイルです".into());
-    }
-    for file in &request.attachments {
-        if file.size > MAX_FILE_BYTES {
-            return Err(format!("「{}」は 10MB を超えています", file.name));
-        }
-    }
+    validate_attachments(&request.attachments)?;
 
     let skill = settings
         .skills
@@ -262,6 +260,36 @@ fn resolve_model(settings: &Settings, skill: &Skill) -> String {
     }
 }
 
+fn validate_attachments(attachments: &[AttachmentIn]) -> Result<(), String> {
+    if attachments.len() > MAX_FILES {
+        return Err("添付は最大5ファイルです".into());
+    }
+    for file in attachments {
+        if let Some(body) = &file.text {
+            if body.len() as u64 > MAX_FILE_BYTES {
+                return Err(format!("「{}」は 10MB を超えています", file.name));
+            }
+        }
+        if let Some(b64) = &file.image_base64 {
+            validate_image_base64(&file.name, b64)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_image_base64(name: &str, b64: &str) -> Result<(), String> {
+    if b64.len() > MAX_IMAGE_BASE64_CHARS {
+        return Err(format!("「{}」は 10MB を超えています", name));
+    }
+    let decoded = STANDARD
+        .decode(b64)
+        .map_err(|_| format!("「{}」の画像データを読めません", name))?;
+    if decoded.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("「{}」は 10MB を超えています", name));
+    }
+    Ok(())
+}
+
 fn build_user_content(request: &ShotRequest) -> Value {
     let mut text = request.prompt.clone();
     let mut images: Vec<Value> = Vec::new();
@@ -340,5 +368,100 @@ fn chat_url(base: &str) -> String {
         trimmed.to_string()
     } else {
         format!("{trimmed}/chat/completions")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_file(name: &str, size: u64, text: String) -> AttachmentIn {
+        AttachmentIn {
+            name: name.into(),
+            mime: "text/plain".into(),
+            size,
+            text: Some(text),
+            image_base64: None,
+        }
+    }
+
+    fn image_file(name: &str, size: u64, image_base64: String) -> AttachmentIn {
+        AttachmentIn {
+            name: name.into(),
+            mime: "image/png".into(),
+            size,
+            text: None,
+            image_base64: Some(image_base64),
+        }
+    }
+
+    #[test]
+    fn max_image_base64_chars_matches_standard_encoding() {
+        assert_eq!(MAX_IMAGE_BASE64_CHARS, 13_981_016);
+        assert_eq!(
+            STANDARD.encode(vec![0u8; MAX_FILE_BYTES as usize]).len(),
+            MAX_IMAGE_BASE64_CHARS
+        );
+    }
+
+    #[test]
+    fn accepts_text_at_exact_limit_even_when_reported_size_is_small() {
+        let file = text_file("note.txt", 0, "a".repeat(MAX_FILE_BYTES as usize));
+        assert!(validate_attachments(&[file]).is_ok());
+    }
+
+    #[test]
+    fn rejects_text_over_limit_even_when_reported_size_is_small() {
+        let file = text_file("note.txt", 1, "a".repeat(MAX_FILE_BYTES as usize + 1));
+        let err = validate_attachments(&[file]).unwrap_err();
+        assert_eq!(err, "「note.txt」は 10MB を超えています");
+    }
+
+    #[test]
+    fn accepts_image_at_exact_decoded_limit() {
+        let encoded = STANDARD.encode(vec![0u8; MAX_FILE_BYTES as usize]);
+        let file = image_file("pic.png", 0, encoded);
+        assert!(validate_attachments(&[file]).is_ok());
+    }
+
+    #[test]
+    fn rejects_image_when_base64_exceeds_max_standard_length() {
+        let encoded = "A".repeat(MAX_IMAGE_BASE64_CHARS + 1);
+        let file = image_file("pic.png", 1, encoded);
+        let err = validate_attachments(&[file]).unwrap_err();
+        assert_eq!(err, "「pic.png」は 10MB を超えています");
+    }
+
+    #[test]
+    fn rejects_image_when_decoded_bytes_exceed_limit() {
+        let encoded = STANDARD.encode(vec![0u8; MAX_FILE_BYTES as usize + 1]);
+        assert!(encoded.len() <= MAX_IMAGE_BASE64_CHARS);
+        let file = image_file("pic.png", 1, encoded);
+        let err = validate_attachments(&[file]).unwrap_err();
+        assert_eq!(err, "「pic.png」は 10MB を超えています");
+    }
+
+    #[test]
+    fn rejects_invalid_base64() {
+        let file = image_file("pic.png", 1, "not-base64!!".into());
+        let err = validate_attachments(&[file]).unwrap_err();
+        assert_eq!(err, "「pic.png」の画像データを読めません");
+    }
+
+    #[test]
+    fn rejects_more_than_five_files() {
+        let files: Vec<_> = (0..6)
+            .map(|i| text_file(&format!("{i}.txt"), 1, "a".into()))
+            .collect();
+        let err = validate_attachments(&files).unwrap_err();
+        assert_eq!(err, "添付は最大5ファイルです");
+    }
+
+    #[test]
+    fn accepts_five_small_files() {
+        let files: Vec<_> = (0..5)
+            .map(|i| text_file(&format!("{i}.txt"), 1, "a".into()))
+            .collect();
+        assert!(validate_attachments(&files).is_ok());
     }
 }

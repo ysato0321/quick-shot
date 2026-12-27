@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { validateAttachments } from "./attachmentLimits";
 import { skillSystemPrompt } from "./skill";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
 import {
@@ -76,6 +77,8 @@ async function listModelsInBrowser(baseUrl: string, apiKey: string): Promise<str
 }
 
 async function runShotInBrowser(request: ShotRequest, settings: Settings): Promise<ShotResult> {
+  const attachmentError = validateAttachments(request.attachments);
+  if (attachmentError) throw new Error(attachmentError);
   const skill = settings.skills.find((item) => item.id === request.skillId);
   if (!skill) throw new Error("スキルが見つかりません");
   const model = skill.model.trim() || settings.defaultModel.trim();
