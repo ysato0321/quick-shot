@@ -18,8 +18,8 @@ function loadPlaywright() {
     return createRequire(import.meta.url)("playwright");
   } catch {
     console.error(
-      "Playwright が見つかりません。次を実行してください（package.json は変わりません）:\n" +
-        "  npm install --no-save playwright\n  npx playwright install chromium",
+      "Playwright が見つかりません。次を実行してください:\n" +
+        "  npm ci\n  npx playwright install chromium",
     );
     process.exit(2);
   }

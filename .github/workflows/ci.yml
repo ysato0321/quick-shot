@@ -110,11 +110,42 @@ jobs:
       - name: Run frontend checks
         run: ./scripts/check.sh frontend
 
+  ui:
+    name: Browser UI verification
+    # PR と push の CI は Linux のまま。
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify browser UI
+        run: node scripts/verify-ui.mjs "$RUNNER_TEMP/quick-shot-ui"
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v6
+        with:
+          name: quick-shot-ui-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/quick-shot-ui
+          if-no-files-found: error
+
   tag-release:
     name: Tag release
     # push は main だけで動く。PR ではこのジョブを実行しない
     if: github.event_name == 'push'
-    needs: [rust-audit, rust, test]
+    needs: [rust-audit, rust, test, ui]
     runs-on: ubuntu-latest
     permissions:
       contents: write

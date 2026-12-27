@@ -104,4 +104,4 @@ A close second target is the 5-round tool loop in `run_shot`.
 5. Break the new code in the way this property forbids, for example by forcing two tools onto one `openai_name`, rerun, and confirm the check fails. Drop that scratch break.
 6. Set the sync commit to the commit you just confirmed.
 
-If covered code changed and nobody reran this skill, use `/maintain-formal-verification-skill`.
+If covered code changed and nobody reran this skill, use the `verify-mcp-tool-dispatch` skill in `.claude/skills/`. Rerun `./scripts/verify-mcp-tool-dispatch.sh` and update the sync commit after confirming the harness and coverage table.

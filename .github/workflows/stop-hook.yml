@@ -1,0 +1,67 @@
+name: Stop hook
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Stop hook on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Stop hook with a check failure
+        shell: bash
+        env:
+          STOP_HOOK_TEST_INPUT: '{"session_id":"ci-stop-hook","stop_hook_active":true}'
+        run: |
+          set -euo pipefail
+          cp scripts/check.sh "$RUNNER_TEMP/check.sh"
+          trap 'cp "$RUNNER_TEMP/check.sh" scripts/check.sh' EXIT
+          { printf 'exit 1\n'; cat scripts/check.sh; } >"$RUNNER_TEMP/check-with-failure.sh"
+          cp "$RUNNER_TEMP/check-with-failure.sh" scripts/check.sh
+          set +e
+          printf '%s' "$STOP_HOOK_TEST_INPUT" | node .claude/hooks/stop-check.mjs >"$RUNNER_TEMP/stop-hook.out" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/stop-hook.out"
+          if [ "$status" -ne 2 ]; then
+            echo "Stop hook must return 2 when scripts/check.sh fails. Got $status."
+            exit 1
+          fi
+          grep 'scripts/check\.sh が失敗しました' "$RUNNER_TEMP/stop-hook.out"
+
+      - name: Restore check script
+        run: cp "$RUNNER_TEMP/check.sh" scripts/check.sh
+
+      - name: Run frontend checks
+        run: npm test && npm run build && npm run check:dist
+
+      - name: Run Stop hook after checks pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          # main からの変更を一時的に作り、Stop フックが検査を実行する経路を通す
+          probe=.stop-hook-ci-probe
+          trap 'rm -f "$probe"' EXIT
+          printf 'Stop hook CI probe\n' >"$probe"
+          printf '%s' '{"session_id":"ci-stop-hook-pass","stop_hook_active":true}' | node .claude/hooks/stop-check.mjs
