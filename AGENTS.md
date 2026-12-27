@@ -19,9 +19,9 @@ QuickShot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスク�
 4. warning が出たらエラーと同じように直して、もう一度チェックする
 5. 全部正常に通ったら作業ブランチにコミットし、そのブランチを push する
 6. `main` 向けのプルリクエストを開く。プルリクエストの説明は日本語で書く
-7. PR ごとに「バージョン管理」に従ってバージョンを上げ、`npm run bump:bundle` を1回実行して、同じ PR に含める
+7. アプリが変わる PR では、「バージョン管理」に従ってバージョンを上げ、`npm run bump:bundle` を1回実行して、同じ PR に含める
 8. PR の最新コミットで CI の全ジョブが成功し、競合と未対応のレビュー指摘が無ければ、エージェントがマージしてよい。実行中や失敗のままマージしない
-9. マージしたら「リリース」に従ってリリースする
+9. アプリが変わる PR をマージしたら、「リリース」に従ってリリースする
 
 ## 指示に無い判断
 
@@ -62,27 +62,31 @@ Claude Code では、作業を終えるときに Stop フックが `./scripts/ch
 - `src-tauri/Cargo.toml` の `version`
 - `src-tauri/tauri.conf.json` の `version`
 
-バージョンは PR ごとに1回上げる。上げ幅は上の規則で選び、アプリの動作が変わらない変更（文書や開発用スクリプトなど）は `PATCH` とする。3か所に加えて、`package-lock.json`、`src-tauri/Cargo.lock`、`src-tauri/src/mcp.rs` の `clientInfo` のバージョンも揃える。
+バージョンは、アプリが変わる PR ごとに1回上げる。アプリが変わるとは、配布物の中身が変わることを指す（`src/` のテスト以外、`src-tauri/`、`public/`、`index.html`、配布物に入る依存、ビルド設定など）。文書、テスト、CI、開発用スクリプトだけの PR では、バージョンも `bundleVersion` も上げず、リリースもしない。
 
-ほかの PR が先にマージされたら、最新の `main` を取り込み、バージョンと `bundleVersion` が `main` より1つ進んだ値になるように直してから、CI をもう一度通す。
+`MAJOR` / `MINOR` / `PATCH` のどれを上げるかは、上の規則に従ってエージェントが決める。3か所に加えて、`package-lock.json`、`src-tauri/Cargo.lock`、`src-tauri/src/mcp.rs` の `clientInfo` のバージョンも揃える。
 
-`MAJOR` を上げる変更は、マージする前に人間に確認する。
+バージョンを上げる PR より先にほかの PR がマージされたら、最新の `main` を取り込み、バージョンと `bundleVersion` が `main` より1つ進んだ値になるように直してから、CI をもう一度通す。
+
+破壊的変更や、前のバージョンと互換性が無い変更は、PR の説明とリリースノートに必ず書く。
 
 ## CFBundleVersion（ビルド番号）
 
 `CFBundleVersion` は Apple の慣習通り整数の連番で管理する（`CFBundleShortVersionString` に対応する semver の `version` とは独立）。初版は `1`。
 
 - `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に文字列で置く（例: `"1"`）。
-- `+1` は PR ごとに1回だけ行う。`npm run bump:bundle` を実行し、バージョン変更と同じ PR でコミットする。
+- `+1` は、アプリが変わる PR ごとに1回だけ行う。`npm run bump:bundle` を実行し、バージョン変更と同じ PR でコミットする。
 - `npm run build` は `bundleVersion` を変えない。
 
 ## リリース
 
-`main` へのマージごとに、エージェントがリリースする。次に従う。
+アプリが変わる PR を `main` にマージするごとに、エージェントがリリースする。アプリが変わらないマージではリリースしない。次に従う。
 
 - マージする PR で、バージョンと `bundleVersion` が上がっていることを確かめる。
 - マージ後、`main` のマージコミットで CI の全ジョブが成功したら、そのコミットに `v0.1.0` のように `v` とバージョンを付けたタグを付けて push する。タグは3か所のバージョンと一致させる。push したタグは動かさない。
 - Release ワークフローが成功し、GitHub Release に `latest.json` と両 OS のインストーラーが載ったことを確かめて報告する。失敗したら原因を調べて報告する。
+- リリースノートは `docs/releases/v<バージョン>.md` に日本語で書き、バージョンを上げる PR に含める。Release ワークフローがこのファイルを GitHub Release の本文と `latest.json` に載せる。ファイルが無いと `npm test` とタグの検証が失敗する。
+- 破壊的変更や、前のバージョンと互換性が無い変更があるときは、リリースノートの先頭に「破壊的変更」の見出しを置き、何が使えなくなるかと、利用者が行う対処を必ず書く。
 - GitHub Actions の Release ワークフローが、self-hosted ランナーで Windows x64 と macOS Apple Silicon のインストーラーをビルドし、同じ名前の GitHub Release に載せる。macOS Intel 向けのビルドはしない。ランナーのラベルは Windows が `self-hosted`, `Windows`, `X64`、macOS が `self-hosted`, `macOS`, `ARM64`。
 - タグの検証と updater 署名の事前確認は、GitHub-hosted の Linux（`ubuntu-latest`）で行う。プルリクエストと `main` への push の CI も GitHub-hosted の Linux のままにする。self-hosted ランナーはタグ push と Release の手動実行だけが使う。
 - タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ self-hosted ランナーでビルドする。
