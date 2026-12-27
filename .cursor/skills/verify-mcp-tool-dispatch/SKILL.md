@@ -1,35 +1,36 @@
 ---
 name: verify-mcp-tool-dispatch
-description: Check that quick-shot MCP tools registered by run_shot keep unique OpenAI names. Use when changing src-tauri/src/mcp.rs openai_tool_name or tools_to_openai, src-tauri/src/shot.rs tool registration or the openai_name lookup, or src-tauri/src/settings.rs McpServer.
+description: Check that quick-shot MCP tools registered by run_shot keep unique OpenAI names. Use when changing src-tauri/src/mcp.rs openai_tool_name, allocate_openai_tool_name, or tools_to_openai, src-tauri/src/shot.rs tool registration or the openai_name lookup, or src-tauri/src/settings.rs McpServer.
 ---
 
 # Verify MCP tool dispatch
 
-`run_shot` in `src-tauri/src/shot.rs` turns each enabled MCP tool into an OpenAI function name with `openai_tool_name` in `src-tauri/src/mcp.rs`. When the model calls that name, `run_shot` keeps the first `tools` entry whose `openai_name` matches and then calls that entry's original MCP tool.
+`run_shot` in `src-tauri/src/shot.rs` turns each enabled MCP tool into an OpenAI function name with `allocate_openai_tool_name` in `src-tauri/src/mcp.rs`. That allocator starts from `openai_tool_name`, then appends `_2`, `_3`, ... when the preferred name is already used in this shot. When the model calls that name, `run_shot` keeps the first `tools` entry whose `openai_name` matches and then calls that entry's original MCP tool.
 
-**Property:** two distinct MCP tools that `run_shot` would register in one shot never share an `openai_name`.
+**Property:** two distinct MCP tools that `run_shot` would register in one shot never share an `openai_name`. A model call of a registered name reaches the tool that received that name.
 
 **Harm:** if they share a name, the model cannot tell them apart, and `run_shot` can call the other server's tool or the other tool on the same server.
 
-This check currently **fails on main**. That failure is a product finding. Do not weaken the property, drop colliding cases, or edit product code unless the user asks for a fix.
+Do not weaken the property, drop colliding cases, or change product naming unless the user asks for a fix.
 
 ## When a change touches the verified code
 
 Rerun this skill if the diff touches any of:
 
-- `src-tauri/src/mcp.rs`: `openai_tool_name`, `tools_to_openai`, `McpTool`
-- `src-tauri/src/shot.rs`: `run_shot` tool collection (`openai_tool_name(&server.id, &name)`), the lookup `tools.iter().find(|t| t.openai_name == fn_name)`, or `client.call_tool(&tool.name, args)`
+- `src-tauri/src/mcp.rs`: `openai_tool_name`, `allocate_openai_tool_name`, `tools_to_openai`, `McpTool`
+- `src-tauri/src/shot.rs`: `run_shot` tool collection (`allocate_openai_tool_name(&server.id, &name, &mut used_openai_names)`), the lookup `tools.iter().find(|t| t.openai_name == fn_name)`, or `client.call_tool(&tool.name, args)`
 - `src-tauri/src/settings.rs`: `McpServer` fields, especially `id`
 
 Skip the rerun when none of those files or functions changed.
 
 ## Coverage
 
-Last confirmed to describe the code at commit `d4a9e3d797ed6524f6e3745f9bab7227cb75807ea6ff722811459d7149b5a000`.
+Last confirmed to describe the code at commit `PENDING_SYNC_COMMIT`.
 
 | Check | Files and functions |
 | --- | --- |
 | Name sanitizing and 64-character truncation | `src-tauri/src/mcp.rs` `openai_tool_name` |
+| Unique name allocation when sanitized names collide | `src-tauri/src/mcp.rs` `allocate_openai_tool_name` |
 | Name copied into the OpenAI tools payload | `src-tauri/src/mcp.rs` `tools_to_openai` |
 | Registration and first-match dispatch | `src-tauri/src/shot.rs` `run_shot` |
 | Server id that feeds the name | `src-tauri/src/settings.rs` `McpServer.id`; `src/App.tsx` `addMcp` uses `newId()` (`crypto.randomUUID()`) |
@@ -58,7 +59,7 @@ A second run after a successful compile takes about a second.
 
 ## Bounds and assumptions
 
-The check calls the real `openai_tool_name` and `tools_to_openai`. It then applies the same first-match lookup `run_shot` uses.
+The check calls the real `allocate_openai_tool_name` and `tools_to_openai`. It then applies the same first-match lookup `run_shot` uses.
 
 It covers:
 
@@ -70,24 +71,15 @@ It covers:
 Assumptions:
 
 - `run_shot` still skips empty MCP tool names and still looks up by `openai_name`
-- one indivisible step is one call to `openai_tool_name`, matching the loop in `run_shot`
+- one indivisible step is one call to `allocate_openai_tool_name`, matching the loop in `run_shot`
+- allocation walks tools in the same order as `run_shot` and shares one `used_openai_names` set for the shot
 - the stand-in `McpServer` still matches `src-tauri/src/settings.rs`
 
 ## Read the result
 
-**Real bug.** Exit `1`, and the printed steps can happen in the current code. Replay them: pick the two `(server id, tool name)` pairs, confirm `openai_tool_name` returns the same string, and confirm `run_shot` would `find` the first match. Report that counterexample in those words. Do not change the bound or the catalog to make the command pass.
+**Real bug.** Exit `1`, and the printed steps can happen in the current code. Replay them: pick the two `(server id, tool name)` pairs, confirm allocation returns the same string, and confirm `run_shot` would `find` the first match. Report that counterexample in those words. Do not change the bound or the catalog to make the command pass.
 
-Current finding, in code terms:
-
-1. `run_shot` registers server `abc123` tool `read.file` as `abc123__read_file`
-2. `run_shot` registers server `abc123` tool `read_file` as the same name `abc123__read_file`
-3. the model calls `abc123__read_file`
-4. `run_shot` finds the first match and calls `read.file`
-5. `read_file` is never called for that name
-
-The same collision happens for two UUID server ids that share the first 8 hex digits and the next 3 hex digits after the first hyphen, because `openai_tool_name` keeps only 12 sanitized characters of the server id. `src/App.tsx` assigns those ids with `crypto.randomUUID()`.
-
-**Modeling error.** Exit `2`, or a printed step that cannot happen in the code. Examples: `McpServer` gained a field the stand-in lacks; `run_shot` no longer uses `openai_tool_name` or first-match `find`; `mcp.rs` no longer compiles in the harness. Fix the harness or this skill so they describe the code again. Do not treat a modeling error as a product pass.
+**Modeling error.** Exit `2`, or a printed step that cannot happen in the code. Examples: `McpServer` gained a field the stand-in lacks; `run_shot` no longer uses `allocate_openai_tool_name` or first-match `find`; `mcp.rs` no longer compiles in the harness. Fix the harness or this skill so they describe the code again. Do not treat a modeling error as a product pass.
 
 **Pass.** Exit `0` only means no collision inside the bounds above. It does not prove names stay unique for longer strings, every Unicode tool name, or a future dispatch rule.
 
@@ -103,8 +95,8 @@ A close second target is the 5-round tool loop in `run_shot`.
 
 ## Update the verification after an intended change
 
-1. Read the new `openai_tool_name`, `tools_to_openai`, and `run_shot` lookup.
-2. If a step split, a sanitizer rule changed, or dispatch changed, update `verification/mcp-tool-names` and the coverage table so each step still points at code a reviewer can open. Keep one call to `openai_tool_name` as one step.
+1. Read the new `openai_tool_name`, `allocate_openai_tool_name`, `tools_to_openai`, and `run_shot` lookup.
+2. If a step split, a sanitizer rule changed, or dispatch changed, update `verification/mcp-tool-names` and the coverage table so each step still points at code a reviewer can open. Keep one call to `allocate_openai_tool_name` as one step.
 3. Change the property only when the product promise changed on purpose, and cite the README, UI text, or commit that says so.
 4. Rerun `./scripts/verify-mcp-tool-dispatch.sh`.
 5. Break the new code in the way this property forbids, for example by forcing two tools onto one `openai_name`, rerun, and confirm the check fails. Drop that scratch break.

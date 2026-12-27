@@ -1,7 +1,7 @@
 //! Bounded uniqueness check for MCP tool names used by `run_shot`.
 //!
-//! Compiles the real `src-tauri/src/mcp.rs` and calls `openai_tool_name` and
-//! `tools_to_openai`. Dispatch is the same first-match lookup as `run_shot`.
+//! Compiles the real `src-tauri/src/mcp.rs` and calls `allocate_openai_tool_name`
+//! and `tools_to_openai`. Dispatch is the same first-match lookup as `run_shot`.
 
 mod settings;
 
@@ -9,9 +9,9 @@ mod settings;
 #[path = "../../../src-tauri/src/mcp.rs"]
 mod mcp;
 
-use mcp::{openai_tool_name, tools_to_openai, McpTool};
+use mcp::{allocate_openai_tool_name, tools_to_openai, McpTool};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -109,11 +109,25 @@ fn check_coverage_anchors() -> Result<(), String> {
         "pub fn openai_tool_name(server_id: &str, tool_name: &str) -> String",
         "mcp.rs openai_tool_name signature",
     )?;
-    require(&mcp, "pub fn tools_to_openai(tools: &[McpTool]) -> Vec<Value>", "mcp.rs tools_to_openai signature")?;
+    require(
+        &mcp,
+        "pub fn allocate_openai_tool_name(",
+        "mcp.rs allocate_openai_tool_name signature",
+    )?;
+    require(
+        &mcp,
+        "pub fn tools_to_openai(tools: &[McpTool]) -> Vec<Value>",
+        "mcp.rs tools_to_openai signature",
+    )?;
     require(
         &shot,
-        "openai_name: openai_tool_name(&server.id, &name)",
-        "run_shot stores openai_tool_name(&server.id, &name)",
+        "openai_name: allocate_openai_tool_name(",
+        "run_shot stores allocate_openai_tool_name(...)",
+    )?;
+    require(
+        &shot,
+        "&mut used_openai_names",
+        "run_shot allocates names against used_openai_names",
     )?;
     require(
         &shot,
@@ -136,7 +150,11 @@ fn check_coverage_anchors() -> Result<(), String> {
         "pub env: String",
         "pub url: String",
     ] {
-        require(&settings, field, &format!("settings.rs McpServer field {field}"))?;
+        require(
+            &settings,
+            field,
+            &format!("settings.rs McpServer field {field}"),
+        )?;
     }
     Ok(())
 }
@@ -217,9 +235,10 @@ fn catalog_cases() -> Vec<Collision> {
 
 fn seeded_random_cases() -> Vec<Collision> {
     let mut rng = RANDOM_SEED;
-    let alphabet: Vec<char> = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/ éあ"
-        .chars()
-        .collect();
+    let alphabet: Vec<char> =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/ éあ"
+            .chars()
+            .collect();
     let mut tools = Vec::new();
     for _ in 0..RANDOM_CASES {
         let server_len = 1 + (next_u64(&mut rng) as usize % 36);
@@ -233,6 +252,7 @@ fn seeded_random_cases() -> Vec<Collision> {
 }
 
 fn collisions_in_list(tools: Vec<ToolId>) -> Vec<Collision> {
+    let mut used_openai_names = HashSet::new();
     let built: Vec<McpTool> = tools
         .iter()
         .filter(|tool| !tool.tool_name.is_empty())
@@ -240,7 +260,11 @@ fn collisions_in_list(tools: Vec<ToolId>) -> Vec<Collision> {
             server_id: tool.server_id.clone(),
             server_name: tool.server_id.clone(),
             name: tool.tool_name.clone(),
-            openai_name: openai_tool_name(&tool.server_id, &tool.tool_name),
+            openai_name: allocate_openai_tool_name(
+                &tool.server_id,
+                &tool.tool_name,
+                &mut used_openai_names,
+            ),
             description: String::new(),
             parameters: json!({"type": "object", "properties": {}}),
         })
@@ -287,8 +311,8 @@ fn collisions_in_list(tools: Vec<ToolId>) -> Vec<Collision> {
 
 fn collision_rank(collision: &Collision) -> u8 {
     let same_server = collision.first.server_id == collision.second.server_id;
-    let uuid_shaped = looks_like_uuid(&collision.first.server_id)
-        && looks_like_uuid(&collision.second.server_id);
+    let uuid_shaped =
+        looks_like_uuid(&collision.first.server_id) && looks_like_uuid(&collision.second.server_id);
     if same_server {
         0
     } else if uuid_shaped {
@@ -324,10 +348,7 @@ fn print_collision(index: usize, collision: &Collision) {
         "  2. run_shot registers server `{}` tool `{}` as the same openai_name `{}`",
         collision.second.server_id, collision.second.tool_name, collision.openai_name
     );
-    println!(
-        "  3. the model calls `{}`",
-        collision.openai_name
-    );
+    println!("  3. the model calls `{}`", collision.openai_name);
     println!(
         "  4. run_shot finds the first match and calls server `{}` tool `{}`",
         collision.dispatched.server_id, collision.dispatched.tool_name
