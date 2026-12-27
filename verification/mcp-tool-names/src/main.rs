@@ -149,6 +149,7 @@ fn check_coverage_anchors() -> Result<(), String> {
         "pub args: Vec<String>",
         "pub env: String",
         "pub url: String",
+        "pub tools: Vec<McpToolPermission>",
     ] {
         require(
             &settings,

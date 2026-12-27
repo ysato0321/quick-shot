@@ -10,6 +10,12 @@ export type Skill = {
   content: string;
 };
 
+export type McpToolPermission = {
+  name: string;
+  description: string;
+  allowed: boolean;
+};
+
 export type McpServer = {
   id: string;
   name: string;
@@ -19,6 +25,7 @@ export type McpServer = {
   args: string[];
   env: string;
   url: string;
+  tools: McpToolPermission[];
 };
 
 export type Settings = {

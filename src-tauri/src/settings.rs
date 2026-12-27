@@ -15,6 +15,16 @@ pub struct Skill {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct McpToolPermission {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub allowed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct McpServer {
     pub id: String,
     pub name: String,
@@ -24,6 +34,8 @@ pub struct McpServer {
     pub args: Vec<String>,
     pub env: String,
     pub url: String,
+    #[serde(default)]
+    pub tools: Vec<McpToolPermission>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,6 +90,20 @@ impl Settings {
         if self.send_key != "mod-enter" {
             self.send_key = "enter".into();
         }
+        for server in &mut self.mcp_servers {
+            normalize_tool_permissions(&mut server.tools);
+        }
+    }
+}
+
+fn normalize_tool_permissions(tools: &mut Vec<McpToolPermission>) {
+    let mut seen = std::collections::HashSet::new();
+    tools.retain(|tool| {
+        let name = tool.name.trim();
+        !name.is_empty() && seen.insert(name.to_string())
+    });
+    for tool in tools.iter_mut() {
+        tool.name = tool.name.trim().to_string();
     }
 }
 
@@ -144,5 +170,63 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.theme, "system");
         assert!(!settings.dark_mode);
+    }
+
+    #[test]
+    fn legacy_mcp_server_without_tools_loads_as_empty_deny_list() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+              "apiKey": "",
+              "baseUrl": "https://api.openai.com/v1",
+              "defaultModel": "gpt-4o-mini",
+              "sendKey": "enter",
+              "theme": "system",
+              "fontSize": 15,
+              "skills": [],
+              "mcpServers": [{
+                "id": "s1",
+                "name": "files",
+                "enabled": true,
+                "transport": "stdio",
+                "command": "mcp-files",
+                "args": [],
+                "env": "",
+                "url": ""
+              }]
+            }"#,
+        )
+        .unwrap();
+        settings.normalize();
+        assert!(settings.mcp_servers[0].tools.is_empty());
+    }
+
+    #[test]
+    fn missing_allowed_flag_defaults_to_denied() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+              "apiKey": "",
+              "baseUrl": "https://api.openai.com/v1",
+              "defaultModel": "gpt-4o-mini",
+              "sendKey": "enter",
+              "theme": "system",
+              "fontSize": 15,
+              "skills": [],
+              "mcpServers": [{
+                "id": "s1",
+                "name": "files",
+                "enabled": true,
+                "transport": "stdio",
+                "command": "mcp-files",
+                "args": [],
+                "env": "",
+                "url": "",
+                "tools": [{ "name": "read_file" }]
+              }]
+            }"#,
+        )
+        .unwrap();
+        settings.normalize();
+        assert_eq!(settings.mcp_servers[0].tools[0].name, "read_file");
+        assert!(!settings.mcp_servers[0].tools[0].allowed);
     }
 }

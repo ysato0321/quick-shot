@@ -1,7 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { skillSystemPrompt } from "./skill";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
-import { defaultSettings, type Settings, type ShotRequest, type ShotResult } from "./types";
+import {
+  defaultSettings,
+  type McpServer,
+  type McpToolPermission,
+  type Settings,
+  type ShotRequest,
+  type ShotResult,
+} from "./types";
 
 const STORAGE_KEY = "quick-shot-settings";
 
@@ -31,6 +38,13 @@ export async function listModels(baseUrl: string, apiKey: string): Promise<strin
     return invoke<string[]>("list_models", { baseUrl, apiKey });
   }
   return listModelsInBrowser(baseUrl, apiKey);
+}
+
+export async function listMcpTools(server: McpServer): Promise<McpToolPermission[]> {
+  if (isTauri()) {
+    return invoke<McpToolPermission[]>("list_mcp_tools", { server });
+  }
+  throw new Error("MCP のツール一覧はデスクトップ版で取得できます。");
 }
 
 export async function runShot(request: ShotRequest, settings: Settings): Promise<ShotResult> {

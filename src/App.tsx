@@ -14,7 +14,8 @@ import {
   IconSettings,
 } from "./icons";
 import { filesToAttachments } from "./lib/attachments";
-import { isTauri, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
+import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
+import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { apiStatusLabel, resolveTheme } from "./lib/settings";
 import {
   defaultSettings,
@@ -307,17 +308,35 @@ export default function App() {
     setSettingsOpen(true);
   }
 
-  async function saveDraft() {
-    await persist(draft);
-    if (!draft.skills.some((skill) => skill.id === selectedSkillId)) {
-      setSelectedSkillId(draft.skills[0]?.id ?? "");
+  async function withRegisteredMcpTools(settings: Settings): Promise<Settings> {
+    const mcpServers = [];
+    for (const server of settings.mcpServers) {
+      if (!canFetchMcpTools(server) || server.tools.length > 0) {
+        mcpServers.push(server);
+        continue;
+      }
+      try {
+        const listed = await listMcpTools(server);
+        mcpServers.push({ ...server, tools: mergeListedTools(server.tools, listed) });
+      } catch {
+        mcpServers.push(server);
+      }
+    }
+    return { ...settings, mcpServers };
+  }
+
+  async function saveDraft(next: Settings = draft) {
+    await persist(next);
+    if (!next.skills.some((skill) => skill.id === selectedSkillId)) {
+      setSelectedSkillId(next.skills[0]?.id ?? "");
     }
   }
 
   async function closeSettings() {
-    await persist(draft);
-    if (!draft.skills.some((skill) => skill.id === selectedSkillId)) {
-      setSelectedSkillId(draft.skills[0]?.id ?? "");
+    const next = await withRegisteredMcpTools(draft);
+    await persist(next);
+    if (!next.skills.some((skill) => skill.id === selectedSkillId)) {
+      setSelectedSkillId(next.skills[0]?.id ?? "");
     }
     setSettingsOpen(false);
   }
@@ -441,7 +460,7 @@ export default function App() {
               updateStatus={updateStatus}
               updateBusy={updateBusy}
               onFetchModels={() => void fetchModels()}
-              onSave={() => void saveDraft()}
+              onSave={(next) => void saveDraft(next)}
               onCheckUpdates={() => void checkUpdates(true)}
               onInstallUpdate={() => void installUpdate()}
             />
