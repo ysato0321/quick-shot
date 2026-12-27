@@ -83,12 +83,13 @@ Claude Code では、作業を終えるときに Stop フックが `./scripts/ch
 アプリが変わる PR を `main` にマージするごとに、エージェントがリリースする。アプリが変わらないマージではリリースしない。次に従う。
 
 - マージする PR で、バージョンと `bundleVersion` が上がっていることを確かめる。
-- マージ後、`main` のマージコミットで CI の全ジョブが成功したら、そのコミットに `v0.1.0` のように `v` とバージョンを付けたタグを付けて push する。タグは3か所のバージョンと一致させる。push したタグは動かさない。
+- マージ後、`main` の CI の全ジョブが成功すると、CI の `Tag release` ジョブが、まだ無いバージョンのタグ（`v0.1.0` の形）をそのコミットに付け、Release ワークフローを始める。人間もエージェントもタグを push しない。付いたタグは動かさない。
+- バージョンを上げた PR は、マージすると公開まで進む。公開してよい状態になるまでマージしない。
 - Release ワークフローが成功し、GitHub Release に `latest.json` と両 OS のインストーラーが載ったことを確かめて報告する。失敗したら原因を調べて報告する。
 - リリースノートは `docs/releases/v<バージョン>.md` に日本語で書き、バージョンを上げる PR に含める。Release ワークフローがこのファイルを GitHub Release の本文と `latest.json` に載せる。ファイルが無いと `npm test` とタグの検証が失敗する。
 - 破壊的変更や、前のバージョンと互換性が無い変更があるときは、リリースノートの先頭に「破壊的変更」の見出しを置き、何が使えなくなるかと、利用者が行う対処を必ず書く。
 - GitHub Actions の Release ワークフローが、self-hosted ランナーで Windows x64 と macOS Apple Silicon のインストーラーをビルドし、同じ名前の GitHub Release に載せる。macOS Intel 向けのビルドはしない。ランナーのラベルは Windows が `self-hosted`, `Windows`, `X64`、macOS が `self-hosted`, `macOS`, `ARM64`。
-- タグの検証と updater 署名の事前確認は、GitHub-hosted の Linux（`ubuntu-latest`）で行う。プルリクエストと `main` への push の CI も GitHub-hosted の Linux のままにする。self-hosted ランナーはタグ push と Release の手動実行だけが使う。
-- タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ self-hosted ランナーでビルドする。
+- タグの検証と updater 署名の事前確認は、GitHub-hosted の Linux（`ubuntu-latest`）で行う。プルリクエストと `main` への push の CI も GitHub-hosted の Linux のままにする。self-hosted ランナーは Release ワークフローだけが使う。
+- タグが付いたあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ self-hosted ランナーでビルドする。
 - インストール済みアプリは、同じ GitHub Release の `latest.json` と署名付き成果物を使って自動更新する。
 - Release ワークフローは GitHub Actions の secret `TAURI_SIGNING_PRIVATE_KEY` と `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を使う。どちらかが無いと、不足している secret 名を出して失敗する。秘密鍵とパスワードはリポジトリに入れない。
