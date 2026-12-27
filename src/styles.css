@@ -203,6 +203,24 @@ button {
   padding: 16px;
 }
 
+.update-banner,
+.update-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-banner {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.update-banner p {
+  margin: 0;
+  color: var(--muted);
+}
+
 .composer textarea,
 .panel textarea,
 .edit-card textarea,
@@ -215,6 +233,12 @@ button {
   background: var(--bg);
   border-radius: 12px;
   padding: 10px 12px;
+}
+
+.panel .check input,
+.edit-card .check input {
+  width: auto;
+  padding: 0;
 }
 
 .composer textarea {

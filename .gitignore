@@ -24,3 +24,7 @@ src-tauri/gen
 # Local secrets
 .env
 .env.*
+
+# Tauri updater signing keys. The public key belongs in tauri.conf.json.
+*.key
+*.key.pub
