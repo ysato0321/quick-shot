@@ -51,6 +51,7 @@ jobs:
           grep 'scripts/check\.sh が失敗しました' "$RUNNER_TEMP/stop-hook.out"
 
       - name: Restore check script
+        shell: bash
         run: cp "$RUNNER_TEMP/check.sh" scripts/check.sh
 
       - name: Run frontend checks
