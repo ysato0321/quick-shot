@@ -131,8 +131,6 @@ jobs:
           fi
           echo "Updater signing secrets are present."
 
-  # No GitHub Actions caches in this job. Tag caches are not reused by later releases,
-  # and rust-cache runs sudo on macOS and prunes ~/.cargo on self-hosted runners.
   publish:
     name: Build ${{ matrix.name }}
     needs: prepare
@@ -167,6 +165,8 @@ jobs:
         with:
           # vite@8.4.6 and @vitejs/plugin-react@6.4.0 require ^20.19.0 || >=22.12.0
           node-version: "22"
+          # キャッシュは使わない。タグの実行で保存したものは別のタグから読めず、保存に数分かかるだけになる
+          # package.json の packageManager 指定で npm キャッシュが自動で有効になるのも止める
           package-manager-cache: false
 
       - name: Install Rust
