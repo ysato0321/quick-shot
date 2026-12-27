@@ -1,5 +1,6 @@
 export type SendKey = "enter" | "mod-enter";
 export type McpTransport = "stdio" | "http";
+export type ThemePreference = "light" | "dark" | "system";
 
 export type Skill = {
   id: string;
@@ -25,10 +26,11 @@ export type Settings = {
   baseUrl: string;
   defaultModel: string;
   sendKey: SendKey;
-  darkMode: boolean;
+  theme: ThemePreference;
   fontSize: number;
   skills: Skill[];
   mcpServers: McpServer[];
+  availableModels: string[];
 };
 
 export type AttachmentPayload = {
@@ -65,10 +67,12 @@ export type ResultCard = {
   toolRounds: number;
   toolTrace: string[];
   request: ShotRequest;
+  createdAt: string;
 };
 
 export const MAX_FILES = 5;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22] as const;
 
 export function defaultSettings(): Settings {
   return {
@@ -76,10 +80,11 @@ export function defaultSettings(): Settings {
     baseUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o-mini",
     sendKey: "enter",
-    darkMode: false,
+    theme: "system",
     fontSize: 15,
     skills: [],
     mcpServers: [],
+    availableModels: [],
   };
 }
 

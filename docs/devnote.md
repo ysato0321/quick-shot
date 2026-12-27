@@ -4,4 +4,10 @@
 
 ## ブラウザプレビュー
 
-`npm run dev` のブラウザプレビューでは、設定を localStorage に保存します。MCP の自動実行はデスクトップ版のみです。
+`npm run dev` のブラウザプレビューでは、設定を localStorage に保存します。MCP の自動実行はデスクトップ版のみです。モデル一覧の取得はブラウザから OpenAI 互換 API の `/models` を直接呼びます。CORS を許可していないエンドポイントでは、デスクトップ版で取得してください。
+
+ローカル確認用のモックは `scripts/mock-openai.mjs` です。`/v1/models` と `/v1/chat/completions` を返します。
+
+## 配色
+
+画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
