@@ -81,3 +81,17 @@ Node.js 22 と Rust（stable）はワークフローの中で用意します。m
 Release ワークフローでは npm と Rust のキャッシュを使いません。リリースはタグを ref にして動くので、保存したキャッシュは次のタグの実行から読めません。
 
 タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu です。PR の CI は `src-tauri` の形式確認、Clippy、テストと、MCP ツール名の検証スクリプトも回します。
+
+## macOS の署名と公証
+
+Release ワークフローの macOS ビルドは、`tauri-action` から `scripts/build-macos-release.mjs` を呼びます。このスクリプトは公証サービスの認証を確かめ、Developer ID G2 の中間証明書（`scripts/DeveloperIDG2CA.pem`、公開されている証明書）をキーチェーンに入れてから `tauri build` を実行します。ビルド後に `codesign` と `xcrun stapler validate` で署名と公証チケットを確かめ、通らなければ公開しません。
+
+必要な GitHub Actions の secret は次のとおりです。
+
+- `APPLE_CERTIFICATE`: Developer ID Application 証明書を秘密鍵ごと書き出した `.p12` の base64
+- `APPLE_CERTIFICATE_PASSWORD`: `.p12` のパスワード
+- `APPLE_API_ISSUER`: App Store Connect API の Issuer ID
+- `APPLE_API_KEY`: チーム API キーの Key ID
+- `APPLE_API_PRIVATE_KEY`: チーム API キーの `.p8` ファイルの中身
+
+証明書は Tauri が一時キーチェーンへ読み込みます。`APPLE_SIGNING_IDENTITY` と `bundle.macOS.signingIdentity` は指定しません。G2 で発行された Developer ID 証明書の有効期間は1年なので、期限前に作り直して `APPLE_CERTIFICATE` と `APPLE_CERTIFICATE_PASSWORD` を更新します。

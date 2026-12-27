@@ -97,3 +97,4 @@ Claude Code では、作業を終えるときに Stop フックが `./scripts/ch
 - タグが付いたあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ GitHub-hosted ランナーでビルドする。
 - インストール済みアプリは、同じ GitHub Release の `latest.json` と署名付き成果物を使って自動更新する。
 - Release ワークフローは GitHub Actions の secret `TAURI_SIGNING_PRIVATE_KEY` と `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を使う。どちらかが無いと、不足している secret 名を出して失敗する。`TAURI_SIGNING_PRIVATE_KEY` が `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` と対になっていないときも、ビルドの前に失敗する。秘密鍵とパスワードはリポジトリに入れない。
+- macOS 版は Developer ID Application 証明書で署名し、Apple の公証を受ける。GitHub Actions の secret `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_API_ISSUER`、`APPLE_API_KEY`、`APPLE_API_PRIVATE_KEY` を使い、どれかが無いとビルドの前に失敗する。`scripts/build-macos-release.mjs` が署名と公証チケットを公開前に確かめる。アドホック署名へは戻さない。証明書と API キーはリポジトリに入れない。

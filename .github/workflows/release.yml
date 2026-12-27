@@ -131,6 +131,28 @@ jobs:
           fi
           echo "Updater signing secrets are present."
 
+      - name: Require Apple signing and notarization secrets
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub Actions secret ${name}. Add it under Settings → Secrets and variables → Actions."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "macOS signing and notarization cannot continue until all Apple secrets are set."
+            exit 1
+          fi
+          echo "Apple signing and notarization secrets are present."
+
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -160,11 +182,18 @@ jobs:
             platform: windows-latest
             args: ""
             rustTarget: ""
+            tauriScript: ""
+            retryAttempts: 3
           - name: macOS Apple Silicon
             platform: macos-latest
             args: "--target aarch64-apple-darwin"
             rustTarget: "aarch64-apple-darwin"
+            # 署名と公証を公開前に確かめる
+            tauriScript: "node scripts/build-macos-release.mjs"
+            # 公証の失敗を繰り返さない
+            retryAttempts: 0
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 120
     steps:
       - name: Check out release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -187,10 +216,6 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
-
-      - name: Use ad-hoc macOS signing when no Apple certificate is configured
-        if: runner.os == 'macOS'
-        run: echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
 
       - name: Require updater signing secrets
         shell: bash
@@ -233,6 +258,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_PRIVATE_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_PRIVATE_KEY || '' }}
         with:
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: QuickShot ${{ needs.prepare.outputs.tag }}
@@ -242,7 +272,8 @@ jobs:
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
           updaterJsonPreferNsis: true
-          retryAttempts: 3
+          retryAttempts: ${{ matrix.retryAttempts }}
+          tauriScript: ${{ matrix.tauriScript }}
           args: ${{ matrix.args }}
 
       - name: Verify signed updater artifacts
