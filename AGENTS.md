@@ -1,0 +1,61 @@
+# プロジェクト指示書
+
+## 概要
+
+quick-shot: Tauri 2 + React 19 / TypeScript の Windows / macOS 向けデスクトップアプリ。SKILL.md を貼り付けて登録し、選んだスキルへワンショットで送る OpenAI 互換 API クライアント。MCP ツール呼び出しは内部で自動処理する。
+
+- フロントエンド: `src/`
+- Rust 側: `src-tauri/`
+- 開発の入口: `README.md`
+
+配布物のビルドはこのリポジトリの CI では行わない。フロントエンドの型チェックと Vite ビルドまでが `npm run build` の範囲。
+
+## 毎回の指示の流れ
+
+1. `main` にはコミットしない。最新の `main` から作業ブランチを切る
+2. 変更を実装する
+3. 構文チェック・テスト・ビルドを実行する（下記）
+4. warning が出たらエラーと同じように直して、もう一度チェックする
+5. 全部正常に通ったら作業ブランチにコミットし、そのブランチを push する
+6. `main` 向けのプルリクエストを開く
+7. マージは人間が行う。エージェントはマージしない
+
+## チェック・テスト・ビルド
+
+Node.js 20.19 以降（20.x）または 22.12 以降が必要。CI は Node.js 22 を使う。
+
+```sh
+npm ci              # 依存を lockfile どおり入れる（手元では npm install でも可）
+npm test            # src/lib/*.test.ts の Node テスト
+npm run build       # tsc --noEmit + vite build
+```
+
+GitHub Actions の `.github/workflows/ci.yml` が、プルリクエストと `main` への push で `npm ci`、`npm test`、`npm run build` を実行する。エージェントはローカルでも同じ順で回し、CI が赤のまま PR を放置しない。
+
+Rust を触ったときは、環境に Rust と Tauri のシステム依存がある場合に限り、次も実行する。
+
+```sh
+cargo fmt --check --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+エディタ側が `CARGO_TARGET_DIR` を一時ディレクトリに設定している場合がある。`cargo` や `npm run tauri build` をエージェント内で実行するときは `env -u CARGO_TARGET_DIR` を付け、成果物が `src-tauri/target` に出るようにする。
+
+`npm run tauri build` はデスクトップ配布物を作る。CI の必須チェックではない。Linux の開発環境では WebKitGTK などが無いことがあり、その場合はフロントエンドの `npm run build` と `npm test` を必須とする。
+
+## バージョン管理
+
+セマンティックバージョニング（`MAJOR.MINOR.PATCH`）で管理する。現在の値はリポジトリのマニフェストを正とする。
+
+- `MAJOR` を上げる: 互換性を破る変更（保存形式の破壊的変更など）
+- `MINOR` を上げる: 既存機能を壊さない追加・改善
+- `PATCH` を上げる: バグ修正など小さな変更
+
+バージョン番号は次の3か所を必ず揃える（`tauri.conf.json` が配布物の表示バージョン）:
+
+- `package.json` の `version`
+- `src-tauri/Cargo.toml` の `version`
+- `src-tauri/tauri.conf.json` の `version`
+
+バージョンを上げる指示があったら、3か所を揃えてからビルドし、作業ブランチにコミットして PR を開く。バージョンアップのみの変更でも同様に3か所を揃える。指示がない限りバージョンは上げない。
