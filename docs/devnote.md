@@ -38,7 +38,7 @@ Playwright は `package.json` に入れていません。手元に無いとき�
 
 ## ビルド番号
 
-macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。PR ごとに `npm run bump:bundle` を1回実行し、この値を 1 増やします。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
+macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。アプリが変わる PR ごとに `npm run bump:bundle` を1回実行し、この値を 1 増やします。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
 
 ## 自動検査
 
