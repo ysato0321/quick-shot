@@ -135,18 +135,19 @@ jobs:
       matrix:
         include:
           - name: Windows
-            platform: windows-latest
+            osLabel: Windows
+            archLabel: X64
             args: ""
             rustTarget: ""
           - name: macOS Apple Silicon
-            platform: macos-latest
+            osLabel: macOS
+            archLabel: ARM64
             args: "--target aarch64-apple-darwin"
             rustTarget: "aarch64-apple-darwin"
-          - name: macOS Intel
-            platform: macos-latest
-            args: "--target x86_64-apple-darwin"
-            rustTarget: "x86_64-apple-darwin"
-    runs-on: ${{ matrix.platform }}
+    runs-on:
+      - self-hosted
+      - ${{ matrix.osLabel }}
+      - ${{ matrix.archLabel }}
     steps:
       - name: Check out release tag
         uses: actions/checkout@v7
@@ -163,7 +164,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2

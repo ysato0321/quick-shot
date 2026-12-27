@@ -71,7 +71,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 - `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` のバージョンを揃える。揃え方は「バージョン管理」を参照する。バージョン変更は作業ブランチにコミットし、PR を開く。マージは人間が行う。
 - マージ後、`v0.1.0` のように `v` とバージョンを付けたタグを push する。タグは3か所のバージョンと一致させる。
-- GitHub Actions の Release ワークフローが Windows と macOS のインストーラーをビルドし、同じ名前の GitHub Release に載せる。
-- タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。
+- GitHub Actions の Release ワークフローが、self-hosted ランナーで Windows x64 と macOS Apple Silicon のインストーラーをビルドし、同じ名前の GitHub Release に載せる。macOS Intel 向けのビルドはしない。ランナーのラベルは Windows が `self-hosted`, `Windows`, `X64`、macOS が `self-hosted`, `macOS`, `ARM64`。
+- タグの検証と updater 署名の事前確認は、GitHub-hosted の Linux（`ubuntu-latest`）で行う。プルリクエストと `main` への push の CI も GitHub-hosted の Linux のままにする。self-hosted ランナーはタグ push と Release の手動実行だけが使う。
+- タグを push したあとにやり直す場合は、Actions の Release ワークフローから同じタグを指定して手動実行する。手動実行も同じ self-hosted ランナーでビルドする。
 - インストール済みアプリは、同じ GitHub Release の `latest.json` と署名付き成果物を使って自動更新する。
 - Release ワークフローは GitHub Actions の secret `TAURI_SIGNING_PRIVATE_KEY` と `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を使う。どちらかが無いと、不足している secret 名を出して失敗する。秘密鍵とパスワードはリポジトリに入れない。

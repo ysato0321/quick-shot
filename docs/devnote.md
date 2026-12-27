@@ -11,3 +11,18 @@
 ## 配色
 
 画面の地色・文字色・アクセントは OS のシステムカラー（`Canvas`、`CanvasText`、`AccentColor` など）を使います。テーマはライト、ダーク、システムです。
+
+## リリース用の self-hosted ランナー
+
+タグ push と Release ワークフローの手動実行では、インストーラーを次のラベルの self-hosted ランナーでビルドします。GitHub Actions のランナー一覧をこの変更時には取得できなかったので、既定のラベルを使っています。
+
+- Windows x64: `self-hosted`, `Windows`, `X64`
+- macOS Apple Silicon: `self-hosted`, `macOS`, `ARM64`
+
+ランナーには、Tauri 2 のデスクトップビルドに必要なものが入っている必要があります。
+
+- 共通: Git、Node.js 22、Rust（stable）
+- macOS: Xcode Command Line Tools
+- Windows: Visual Studio の C++ ビルドツール、WebView2、Git for Windows（bash）
+
+タグ検証ジョブと、プルリクエストおよび `main` への push の CI は GitHub-hosted の Ubuntu のままです。
