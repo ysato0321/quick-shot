@@ -53,6 +53,7 @@ test("migrates the old darkMode flag and defaults new installs to system theme",
   assert.equal(normalizeSettings({}).theme, "system");
   assert.deepEqual(normalizeSettings({}).availableModels, []);
   assert.equal(defaultSettings().theme, "system");
+  assert.equal(normalizeSettings({ mcpServers: [{ id: "srv" }] }).mcpServers[0]?.env, "");
 });
 
 test("loads legacy MCP servers with an empty denied tool list", () => {
