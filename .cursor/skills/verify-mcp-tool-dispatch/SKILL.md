@@ -25,7 +25,7 @@ Skip the rerun when none of those files or functions changed.
 
 ## Coverage
 
-Last confirmed to describe the code at commit `1b91ac22f21722225aaca30b0245ec1166ec3bc0c35ef36283acdcea77c20f0e`.
+Last confirmed to describe the code at commit `d43507b8142e7e52d9e5820ba3fe171c0adbca09a6980d77a3635971d010e44c`.
 
 | Check | Files and functions |
 | --- | --- |
@@ -33,7 +33,8 @@ Last confirmed to describe the code at commit `1b91ac22f21722225aaca30b0245ec116
 | Unique name allocation when sanitized names collide | `src-tauri/src/mcp.rs` `allocate_openai_tool_name` |
 | Name copied into the OpenAI tools payload | `src-tauri/src/mcp.rs` `tools_to_openai` |
 | Registration and first-match dispatch | `src-tauri/src/shot.rs` `run_shot` |
-| Server id that feeds the name | `src-tauri/src/settings.rs` `McpServer.id`; `src/App.tsx` `addMcp` uses `newId()` (`crypto.randomUUID()`) |
+| Server id that feeds the name | `src-tauri/src/settings.rs` `McpServer.id`; `src/SettingsView.tsx` `addMcp` uses `newId()` (`crypto.randomUUID()`) |
+| Per-tool allow list stored with the server | `src-tauri/src/settings.rs` `McpServer.tools` |
 
 The harness compiles the real `src-tauri/src/mcp.rs`. `verification/mcp-tool-names/src/settings.rs` is a field-for-field stand-in for `McpServer` so the check can run without Tauri or WebKit.
 
@@ -71,6 +72,7 @@ It covers:
 Assumptions:
 
 - `run_shot` still skips empty MCP tool names and still looks up by `openai_name`
+- `run_shot` registers only tools whose saved `McpServer.tools` entry is allowed; uniqueness still applies to the tools it does register
 - one indivisible step is one call to `allocate_openai_tool_name`, matching the loop in `run_shot`
 - allocation walks tools in the same order as `run_shot` and shares one `used_openai_names` set for the shot
 - the stand-in `McpServer` still matches `src-tauri/src/settings.rs`
