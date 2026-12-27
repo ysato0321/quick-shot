@@ -97,3 +97,43 @@ Release ワークフローの macOS ビルドは、`tauri-action` から `script
 - `APPLE_API_PRIVATE_KEY`: チーム API キーの `.p8` ファイルの中身
 
 証明書は Tauri が一時キーチェーンへ読み込みます。`APPLE_SIGNING_IDENTITY` と `bundle.macOS.signingIdentity` は指定しません。G2 で発行された Developer ID 証明書の有効期間は1年なので、期限前に作り直して `APPLE_CERTIFICATE` と `APPLE_CERTIFICATE_PASSWORD` を更新します。
+
+### Developer ID 証明書の更新
+
+有効期間中に署名したアプリは、証明書の期限が切れても起動できます。ただし期限が切れた証明書では新しいリリースに署名できません。期限が来る前に、同じ Apple Developer チームで次の手順を行います。証明書の期限は [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/certificates/list) の一覧で確認できます。
+
+1. Mac の「キーチェーンアクセス」で、「キーチェーンアクセス」→「証明書アシスタント」→「認証局に証明書を要求」から証明書署名要求（CSR）を作り、ディスクに保存します。
+2. Account Holder が Certificates, Identifiers & Profiles で **Developer ID Application** を新しく作り、CSR をアップロードします。中間認証局を聞かれたら **G2 Sub-CA** を選びます。
+3. ダウンロードした `.cer` を、CSR を作ったのと同じ Mac で開いてキーチェーンに入れます。
+4. 「キーチェーンアクセス」の「自分の証明書」で、新しい証明書の項目（下に秘密鍵が付いているもの）を選び、`.p12` 形式で書き出します。古い証明書とは有効期限で見分けます。書き出すのは新しい証明書1つだけにし、書き出し用のパスワードを付けます。`.p12` はリポジトリの作業フォルダの外に保存します。
+5. リポジトリの Settings → Secrets and variables → Actions で、次の2つを更新します。
+   - `APPLE_CERTIFICATE`: `.p12` を base64 にした文字列。`openssl base64 -A -in <証明書>.p12 | pbcopy` でクリップボードに入れて貼り付けます。
+   - `APPLE_CERTIFICATE_PASSWORD`: 手順4で付けたパスワード。
+
+   `gh` を使う場合は、次のように標準入力から渡せます。
+
+   ```sh
+   openssl base64 -A -in <証明書>.p12 | gh secret set APPLE_CERTIFICATE --repo ysato0321/quick-shot
+   gh secret set APPLE_CERTIFICATE_PASSWORD --repo ysato0321/quick-shot
+   ```
+
+   2つ目のコマンドは、表示される入力欄にパスワードを入れます。`APPLE_API_ISSUER`、`APPLE_API_KEY`、`APPLE_API_PRIVATE_KEY` は証明書とは別なので、この更新では変えません。
+6. `.p12` とパスワードをパスワードマネージャーなどに保管し、書き出したファイルとクリップボードを消します。
+
+secret を更新してもリリースは始まりません。次にバージョンを上げる PR がマージされたときのリリースで、新しい証明書が使われます。期限までにリリースの予定が無い場合は、期限前にリリースを1回行って確かめます。
+
+次のリリースでは、次を確認します。
+
+- Release ワークフローの `Build macOS Apple Silicon` ジョブが成功していること。
+- `Build and publish installers` のログに `Signing with identity "Developer ID Application: ..."`、`Notarizing Finished with status Accepted`、`is signed with Developer ID and notarized.` が出ていること。
+- GitHub Release に `latest.json` と `QuickShot_<バージョン>_aarch64.dmg` があること。
+- 新しい証明書で署名されていること。新旧の証明書は名前が同じなので、ログの名前だけでは区別できません。DMG から取り出した `QuickShot.app` について、Mac の一時フォルダで次を実行し、表示された期限が新しい証明書と一致することを確かめます。
+
+  ```sh
+  codesign -d --extract-certificates=cert /path/to/QuickShot.app
+  openssl x509 -inform der -in cert0 -noout -subject -enddate
+  ```
+
+失敗したときは、`APPLE_CERTIFICATE` と `APPLE_CERTIFICATE_PASSWORD` の組み合わせと、`.p12` に秘密鍵が入っていることを確かめます。secret を直したら、Actions の Release ワークフローから同じタグを指定して再実行します。
+
+古い証明書は失効させず、期限切れまで残します。失効させると、その証明書で署名した過去のリリースが起動できなくなります。失効させるのは秘密鍵が漏れたときだけです。
