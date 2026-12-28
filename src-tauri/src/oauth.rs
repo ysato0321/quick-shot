@@ -64,6 +64,8 @@ struct AuthorizationServerMetadata {
     #[serde(default)]
     registration_endpoint: Option<String>,
     #[serde(default)]
+    scopes_supported: Vec<String>,
+    #[serde(default)]
     code_challenge_methods_supported: Option<Vec<String>>,
 }
 
@@ -209,6 +211,24 @@ fn authorization_server_metadata_url(issuer: &str) -> String {
     )
 }
 
+fn join_scopes(scopes: &[String]) -> String {
+    let mut joined = String::new();
+    for scope in scopes {
+        let scope = scope.trim();
+        if scope.is_empty() || scope.split_whitespace().count() != 1 {
+            continue;
+        }
+        if joined.split(' ').any(|existing| existing == scope) {
+            continue;
+        }
+        if !joined.is_empty() {
+            joined.push(' ');
+        }
+        joined.push_str(scope);
+    }
+    joined
+}
+
 fn is_toggl_resource(resource: &str) -> bool {
     resource.trim().trim_end_matches('/') == TOGGL_RESOURCE
 }
@@ -279,13 +299,19 @@ async fn discover(resource: &str) -> Result<OAuthConfig, String> {
     if !uses_toggl_cli && registration_endpoint.is_none() {
         return Err("OAuth 動的クライアント登録に対応していません".into());
     }
+    // Atlassian publishes the scopes required by an MCP resource on the
+    // protected-resource document, while its authorization-server metadata
+    // omits scopes_supported. Prefer that complete list instead of requesting
+    // only its first entry (Trello currently starts with offline_access).
+    let scope = join_scopes(&metadata.scopes_supported);
+    let scope = if scope.is_empty() {
+        join_scopes(&server.scopes_supported)
+    } else {
+        scope
+    };
     Ok(OAuthConfig {
         client_id,
-        scope: metadata
-            .scopes_supported
-            .first()
-            .cloned()
-            .unwrap_or_default(),
+        scope,
         authorization_endpoint: server.authorization_endpoint,
         token_endpoint: server.token_endpoint,
         registration_endpoint,
@@ -311,6 +337,8 @@ fn authorization_url(
         "state",
         "resource",
         "scope",
+        "audience",
+        "prompt",
         "client_flow",
     ];
     let existing: Vec<(String, String)> = url
@@ -345,17 +373,22 @@ fn authorization_url(
 async fn register_client(
     registration_endpoint: &str,
     redirect_uri: &str,
+    scope: &str,
 ) -> Result<String, String> {
     check_endpoint_url(registration_endpoint)?;
+    let mut registration = serde_json::json!({
+        "client_name": "QuickShot",
+        "redirect_uris": [redirect_uri],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none"
+    });
+    if !scope.is_empty() {
+        registration["scope"] = scope.into();
+    }
     let response = http_client(HTTP_TIMEOUT)?
         .post(registration_endpoint)
-        .json(&serde_json::json!({
-            "client_name": "QuickShot",
-            "redirect_uris": [redirect_uri],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none"
-        }))
+        .json(&registration)
         .send()
         .await
         .map_err(|e| format!("OAuth クライアントを登録できません: {e}"))?;
@@ -447,7 +480,9 @@ pub async fn login(resource: &str) -> Result<McpOAuthTokens, String> {
         config.registration_endpoint.clone(),
     ) {
         (Some(client_id), _) => client_id,
-        (None, Some(registration)) => register_client(&registration, &redirect_uri).await?,
+        (None, Some(registration)) => {
+            register_client(&registration, &redirect_uri, &config.scope).await?
+        }
         (None, None) => return Err("OAuth クライアント ID がありません".into()),
     };
     let (verifier, challenge) = encode_pkce();
@@ -637,7 +672,10 @@ pub async fn access_token(server_id: &str) -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{access_token_is_usable, parse_callback_query, token_expiry, McpOAuthTokens};
+    use super::{
+        access_token_is_usable, authorization_url, join_scopes, parse_callback_query, token_expiry,
+        McpOAuthTokens, OAuthConfig,
+    };
     use crate::secrets::MemorySecretStore;
 
     fn tokens(expires_at: u64) -> McpOAuthTokens {
@@ -683,6 +721,92 @@ mod tests {
         assert_eq!(loaded.refresh_token, expected.refresh_token);
         super::clear_tokens_with(&store, "server").unwrap();
         assert!(super::load_tokens_with(&store, "server").unwrap().is_none());
+    }
+
+    #[test]
+    fn joins_all_resource_scopes_without_duplicates_or_empty_values() {
+        let scopes = vec![
+            "offline_access".into(),
+            "read:board:trello".into(),
+            " write:board:trello ".into(),
+            "offline_access".into(),
+            "not-a-valid-scope with-spaces".into(),
+            "".into(),
+        ];
+        assert_eq!(
+            join_scopes(&scopes),
+            "offline_access read:board:trello write:board:trello"
+        );
+    }
+
+    #[test]
+    fn trello_authorization_request_contains_the_complete_scope_list() {
+        let config = OAuthConfig {
+            client_id: None,
+            scope: join_scopes(&[
+                "offline_access".into(),
+                "read:me".into(),
+                "read:account".into(),
+                "read:board:trello".into(),
+                "write:board:trello".into(),
+                "read:organization:trello".into(),
+                "write:organization:trello".into(),
+                "read:member:trello".into(),
+                "read:member.inbox:trello".into(),
+                "write:member.inbox:trello".into(),
+                "read:member.planner:trello".into(),
+                "write:member.planner:trello".into(),
+            ]),
+            authorization_endpoint: "https://auth.atlassian.com/authorize".into(),
+            token_endpoint: "https://auth.atlassian.com/oauth/token".into(),
+            registration_endpoint: Some("https://auth.atlassian.com/server/dcr/register".into()),
+        };
+        let url = authorization_url(
+            &config,
+            "registered-client",
+            "http://localhost:49152/callback",
+            "https://mcp.trello.com/v1",
+            "challenge",
+            "state",
+        )
+        .unwrap();
+        assert_eq!(
+            url.query_pairs()
+                .find(|(key, _)| key == "scope")
+                .map(|(_, value)| value.into_owned())
+                .as_deref(),
+            Some(
+                "offline_access read:me read:account read:board:trello write:board:trello read:organization:trello write:organization:trello read:member:trello read:member.inbox:trello write:member.inbox:trello read:member.planner:trello write:member.planner:trello"
+            )
+        );
+        assert_eq!(
+            url.query_pairs()
+                .find(|(key, _)| key == "resource")
+                .map(|(_, value)| value.into_owned())
+                .as_deref(),
+            Some("https://mcp.trello.com/v1")
+        );
+    }
+
+    #[test]
+    fn toggl_authorization_keeps_its_existing_scope_and_parameters() {
+        let config = super::toggl_config();
+        let url = authorization_url(
+            &config,
+            "000000",
+            "http://localhost:8716/callback",
+            "https://focus.toggl.com/mcp",
+            "challenge",
+            "state",
+        )
+        .unwrap();
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        assert!(pairs.contains(&("scope".into(), "focus".into())));
+        assert!(pairs.contains(&("client_flow".into(), "cli".into())));
+        assert!(!pairs.iter().any(|(key, _)| key == "audience"));
     }
 
     #[test]

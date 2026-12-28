@@ -11,7 +11,7 @@ SKILL.md を貼り付けてスキルとして登録し、選んだスキルへ�
 - 複数のリクエストを同時に実行し、カードで表示します
 - 添付は最大10ファイル、各10MB・合計100MBまで。テキストはプロンプトへ挿入し、画像は base64 で送ります
 - MCP を複数登録し、ツールごとに許可・不許可を設定できます。許可したツールだけを最大5ラウンドまで内部で呼びます
-- HTTP 方式の MCP は OAuth でログインできます。`https://focus.toggl.com/mcp` では、設定画面の「ログイン」から Toggl にサインインして Bearer トークンを取得できます
+- HTTP 方式の MCP は OAuth でログインできます。`https://focus.toggl.com/mcp` では Toggl、`https://mcp.trello.com/v1` では Trello にサインインして Bearer トークンを取得できます
 - API キー、MCP の環境変数、OAuth トークンは Windows の資格情報マネージャーまたは macOS のキーチェーンに保存します。実行結果はアプリ終了時に破棄します
 
 ## インストール
