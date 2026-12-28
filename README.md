@@ -1,5 +1,7 @@
 # QuickShot
 
+<img width="646" height="446" alt="スクリーンショット" src="https://github.com/user-attachments/assets/c89dfb84-12a2-47f2-b3a7-42df670fec5e" />
+
 SKILL.md を貼り付けてスキルとして登録し、選んだスキルへ入力内容をワンショットで送る OpenAI 互換 API クライアントです。MCP ツール呼び出しは内部で自動処理します。Windows と macOS（Apple Silicon）向けのデスクトップアプリで、Tauri 2 で動きます。
 
 ## 主な機能
