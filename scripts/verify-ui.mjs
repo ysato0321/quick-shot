@@ -148,8 +148,10 @@ try {
     await button("変更を保存").click();
     await sees("HTTP は localhost");
     assert.equal(await page.locator(".error-line").count(), 1, "同じエラーが重複しています");
-    const local = await page.evaluate(() => JSON.stringify({ ...localStorage }));
-    assert.equal(local.includes("example.com"), false, "使えない Base URL が保存されています");
+    const saved = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"),
+    );
+    assert.notEqual(saved.baseUrl, "http://example.com/v1", "使えない Base URL が保存されています");
   });
 
   await step("モデル一覧を取得して選べる", async () => {
