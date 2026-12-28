@@ -121,7 +121,7 @@ macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bu
 
 検査は `scripts/check.sh` にまとめています。CI と、Claude Code の Stop フック（`.claude/hooks/stop-check.mjs`）が同じスクリプトを呼びます。Stop フックは、`main` から変更があるときだけ動きます。検査が失敗すると結果を Claude に戻して修正を続けさせ、3回戻しても通らなければ、その旨を表示して終了します。
 
-通常の PR と `main` の CI は GitHub-hosted の Linux で動きます。Windows と macOS での Stop フックの確認は、Actions の `Stop hook` ワークフローを手動実行します。Windows は Git for Windows の bash、macOS は標準の bash を使います。このワークフローでは、`scripts/check.sh` が失敗したときの差し戻しと、検査が通ったときの Stop フックの実行も確認します。
+通常の PR と `main` の CI は GitHub-hosted の Linux で動きます。Windows と macOS での Stop フックの確認は、Actions の `Stop hook` ワークフローを手動実行します。Windows は GitHub-hosted の `windows-latest`、macOS はローカルの self-hosted ランナーを使います。Windows は Git for Windows の bash、macOS は標準の bash を使います。このワークフローでは、`scripts/check.sh` が失敗したときの差し戻しと、検査が通ったときの Stop フックの実行も確認します。
 
 `.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージはエージェントが行います。リリース用のタグは、`main` の CI が成功したあとに `Tag release` ジョブが付けます。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
 
@@ -183,10 +183,10 @@ Windows の NSIS インストーラーは、`src-tauri/windows/hooks.nsh` で旧
 
 ## リリース用のランナー
 
-Release ワークフローでは、インストーラーを次の GitHub-hosted ランナーでビルドします。
+Release ワークフローでは、インストーラーを次のランナーでビルドします。
 
-- Windows x64: `windows-latest`
-- macOS Apple Silicon: `macos-latest`
+- Windows x64: GitHub-hosted の `windows-latest`
+- macOS Apple Silicon: ローカルの self-hosted ランナー（`[self-hosted, macOS, ARM64]`）
 
 Node.js 22 と Rust（stable）はワークフローの中で用意します。macOS は `aarch64-apple-darwin` 向けにビルドします。
 
@@ -226,7 +226,7 @@ Release ワークフローの macOS ビルドは、`tauri-action` から `script
 
 証明書は Tauri が一時キーチェーンへ読み込みます。`APPLE_SIGNING_IDENTITY` と `bundle.macOS.signingIdentity` は指定しません。G2 で発行された Developer ID 証明書の有効期間は1年なので、期限前に作り直して `APPLE_CERTIFICATE` と `APPLE_CERTIFICATE_PASSWORD` を更新します。
 
-Apple の secret は macOS のビルドステップにだけ渡しています。`scripts/build-macos-release.mjs` は、Apple ID 方式の環境変数と `TAURI_CLI_VERBOSITY` を外してから Tauri を呼びます。詳細ログには `security` コマンドの引数がパスワードごと出るためです。公証の失敗を繰り返さないよう macOS の `retryAttempts` は `0` にし、GitHub-hosted ランナーで誤って拒否することがある `spctl` は確認に使っていません（#39）。
+Apple の secret は macOS のビルドステップにだけ渡しています。`scripts/build-macos-release.mjs` は、Apple ID 方式の環境変数と `TAURI_CLI_VERBOSITY` を外してから Tauri を呼びます。詳細ログには `security` コマンドの引数がパスワードごと出るためです。公証の失敗を繰り返さないよう macOS の `retryAttempts` は `0` にし、macOS ランナーで誤って拒否することがある `spctl` は確認に使っていません（#39）。
 
 ### Developer ID 証明書の更新
 
