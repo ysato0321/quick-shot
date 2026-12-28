@@ -58,7 +58,6 @@ struct ProtectedResourceMetadata {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct AuthorizationServerMetadata {
     authorization_endpoint: String,
     token_endpoint: String,
@@ -69,7 +68,6 @@ struct AuthorizationServerMetadata {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ClientRegistration {
     client_id: String,
 }
@@ -685,5 +683,34 @@ mod tests {
         assert_eq!(loaded.refresh_token, expected.refresh_token);
         super::clear_tokens_with(&store, "server").unwrap();
         assert!(super::load_tokens_with(&store, "server").unwrap().is_none());
+    }
+
+    #[test]
+    fn deserializes_toggl_authorization_server_metadata() {
+        let raw = r#"{
+          "issuer": "https://accounts.toggl.com",
+          "authorization_endpoint": "https://accounts.toggl.com/focus/login/?scope=focus",
+          "token_endpoint": "https://accounts.toggl.com/api/oauth/token",
+          "scopes_supported": ["track", "plan", "work", "focus"],
+          "response_types_supported": ["code"],
+          "grant_types_supported": ["authorization_code", "refresh_token"],
+          "code_challenge_methods_supported": ["S256"],
+          "token_endpoint_auth_methods_supported": ["none"],
+          "client_id_metadata_document_supported": true
+        }"#;
+        let server: super::AuthorizationServerMetadata = serde_json::from_str(raw).unwrap();
+        assert_eq!(
+            server.authorization_endpoint,
+            "https://accounts.toggl.com/focus/login/?scope=focus"
+        );
+        assert_eq!(
+            server.token_endpoint,
+            "https://accounts.toggl.com/api/oauth/token"
+        );
+        assert!(server.registration_endpoint.is_none());
+        assert_eq!(
+            server.code_challenge_methods_supported,
+            Some(vec!["S256".into()])
+        );
     }
 }
