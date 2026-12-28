@@ -123,7 +123,7 @@ export function verifyApp(app, env) {
     throw new Error(`The app is not signed with a Developer ID Application certificate.\n${details}`);
   }
 
-  // spctl は GitHub-hosted の macOS ランナーで誤って拒否することがあるので使わない
+  // spctl は macOS ランナーで誤って拒否することがあるので使わない
   check("xcrun", ["stapler", "validate", app], env, "The app has no valid stapled notarization ticket.");
   console.log(`${app} is signed with Developer ID and notarized.`);
 }

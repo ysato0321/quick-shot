@@ -213,7 +213,7 @@ jobs:
             tauriScript: ""
             retryAttempts: 3
           - name: macOS Apple Silicon
-            platform: macos-latest
+            platform: [self-hosted, macOS, ARM64]
             args: "--target aarch64-apple-darwin"
             rustTarget: "aarch64-apple-darwin"
             # 署名と公証を公開前に確かめる

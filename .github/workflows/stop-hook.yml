@@ -9,11 +9,15 @@ permissions:
 jobs:
   verify:
     name: Stop hook on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - os: windows-latest
+            runner: windows-latest
+          - os: macos-latest
+            runner: [self-hosted, macOS, ARM64]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
