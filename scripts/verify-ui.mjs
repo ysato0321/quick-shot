@@ -244,6 +244,21 @@ try {
     await page.locator(".chips").getByText("replacement-0.txt").waitFor();
   });
 
+  await step("stdio の引数を1文字ずつ打っても空白が残る", async () => {
+    await button("設定").click();
+    await button("MCP").click();
+    await button("追加").click();
+    await page.getByLabel("接続方式").selectOption("stdio");
+    const args = page.getByLabel("引数（args）");
+    await args.click();
+    await args.pressSequentially("-y @mcp/server /tmp ");
+    assert.equal(await args.inputValue(), "-y @mcp/server /tmp ");
+    await button("保存").click();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.deepEqual(saved.mcpServers.at(-1).args, ["-y", "@mcp/server", "/tmp"]);
+    await page.locator(".back-link").click();
+  });
+
   await step("HTTP MCP 設定に OAuth のログイン操作が表示される", async () => {
     await button("設定").click();
     await button("MCP").click();
