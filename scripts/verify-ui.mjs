@@ -163,6 +163,12 @@ try {
     await page.getByTestId("fetch-models").click();
     await sees("接続済み");
     await page.getByTestId("default-model").selectOption("gpt-4.1-mini");
+    assert.deepEqual(
+      await page.getByTestId("default-reasoning-effort").locator("option").evaluateAll((options) =>
+        options.map((option) => option.value),
+      ),
+      ["none", "low", "medium", "high", "xhigh", "max"],
+    );
     await page.getByTestId("default-reasoning-effort").selectOption("high");
     await button("変更を保存").click();
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
@@ -395,6 +401,43 @@ try {
     assert.equal(saved.defaultReasoningEffort, "high");
   });
 
+  await step("思考 effort の max を選び、API へ max を送る", async () => {
+    await button("設定").click();
+    await button("スキル").click();
+    assert.deepEqual(
+      await page.getByTestId("skill-reasoning-effort").locator("option").evaluateAll((options) =>
+        options.map((option) => option.value),
+      ),
+      ["", "none", "low", "medium", "high", "xhigh", "max"],
+    );
+    await page.getByLabel("SKILL.md").fill(
+      "---\nname: verify-skill\nreasoning_effort: max\n---\n\nSKILL-BODY-MARKER",
+    );
+    assert.equal(await page.getByTestId("skill-reasoning-effort").inputValue(), "max");
+    await page.getByTestId("skill-reasoning-effort").selectOption("max");
+    await page.screenshot({ path: join(shots, "skill-reasoning-effort-max.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: join(shots, "skill-reasoning-effort-max-dark.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "light" });
+    await button("保存").click();
+    await button("API と一般").click();
+    await page.getByTestId("default-reasoning-effort").selectOption("max");
+    await page.screenshot({ path: join(shots, "api-reasoning-effort-max.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: join(shots, "api-reasoning-effort-max-dark.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "light" });
+    await button("変更を保存").click();
+    await button("ワークスペースに戻る").click();
+    await prompt.fill("EFFORT-MAX-MARKER");
+    await prompt.press("Enter");
+    const card = cards.filter({ hasText: "EFFORT-MAX-MARKER" }).first();
+    await card.getByText("完了").waitFor();
+    assert.equal(sentBodies.at(-1).reasoning_effort, "max");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.equal(saved.skills[0].reasoningEffort, "max");
+    assert.equal(saved.defaultReasoningEffort, "max");
+  });
+
   await step("再読み込みしても設定が残り、API キーは localStorage に無い", async () => {
     // 起動時に平文のキーを掃除する処理があるので、再読み込みの前にも見る
     const localStorageText = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
@@ -403,8 +446,8 @@ try {
     await page.locator(".skill-list").getByText("verify-skill").waitFor();
     assert.equal(await page.getByLabel("使用モデル").inputValue(), "gpt-4.1-mini");
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
-    assert.equal(saved.defaultReasoningEffort, "high");
-    assert.equal(saved.skills[0].reasoningEffort, "low");
+    assert.equal(saved.defaultReasoningEffort, "max");
+    assert.equal(saved.skills[0].reasoningEffort, "max");
     const local = await localStorageText();
     assert.ok(local.includes("verify-skill"));
     assert.equal(local.includes(FAKE_KEY), false, "API キーが localStorage に保存されています");

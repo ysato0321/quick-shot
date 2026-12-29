@@ -1,9 +1,9 @@
 export type SendKey = "enter" | "mod-enter";
 export type McpTransport = "stdio" | "http";
 export type ThemePreference = "light" | "dark" | "system";
-export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
-export const REASONING_EFFORTS: ReasoningEffort[] = ["none", "low", "medium", "high", "xhigh"];
+export const REASONING_EFFORTS: ReasoningEffort[] = ["none", "low", "medium", "high", "xhigh", "max"];
 /** 保存が無いときの既定。OpenAI Chat Completions のスキーマ既定に合わせる。 */
 export const DEFAULT_REASONING_EFFORT: ReasoningEffort = "medium";
 
@@ -12,7 +12,7 @@ export type Skill = {
   name: string;
   description: string;
   model: string;
-  /** 空なら既定の思考 effort を使う。none / low / medium / high / xhigh。 */
+  /** 空なら既定の思考 effort を使う。none / low / medium / high / xhigh / max。 */
   reasoningEffort: string;
   content: string;
 };

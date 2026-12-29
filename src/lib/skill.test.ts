@@ -19,6 +19,16 @@ reasoning_effort: high
   assert.match(parsed.content, /本文/);
 });
 
+test("reads reasoning_effort max from frontmatter", () => {
+  const parsed = parseSkillMarkdown(`---
+name: 深掘り
+reasoning_effort: max
+---
+
+本文`);
+  assert.equal(parsed.reasoningEffort, "max");
+});
+
 test("falls back to the first heading", () => {
   const parsed = parseSkillMarkdown("# 翻訳\n\n日本語にする");
   assert.equal(parsed.name, "翻訳");

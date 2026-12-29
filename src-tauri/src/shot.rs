@@ -1308,6 +1308,7 @@ mod tests {
             resolve_reasoning_effort(&settings, &skill, "xhigh"),
             "xhigh"
         );
+        assert_eq!(resolve_reasoning_effort(&settings, &skill, "max"), "max");
         assert_eq!(resolve_reasoning_effort(&settings, &skill, "  "), "high");
         assert_eq!(
             resolve_reasoning_effort(
@@ -1334,7 +1335,7 @@ mod tests {
                     reasoning_effort: "minimal".into(),
                     content: String::new(),
                 },
-                "max"
+                "turbo"
             ),
             "medium"
         );

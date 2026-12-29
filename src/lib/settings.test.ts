@@ -113,6 +113,7 @@ test("defaults missing reasoning effort to medium and ignores unknown values", (
   assert.equal(defaultSettings().defaultReasoningEffort, "medium");
   assert.equal(normalizeSettings({}).defaultReasoningEffort, "medium");
   assert.equal(normalizeSettings({ defaultReasoningEffort: "high" }).defaultReasoningEffort, "high");
+  assert.equal(normalizeSettings({ defaultReasoningEffort: "max" }).defaultReasoningEffort, "max");
   assert.equal(normalizeSettings({ defaultReasoningEffort: "turbo" }).defaultReasoningEffort, "medium");
   assert.equal(normalizeSettings({ defaultReasoningEffort: "minimal" }).defaultReasoningEffort, "medium");
 });
@@ -123,11 +124,13 @@ test("keeps a skill reasoning effort only when it is one of the allowed values",
       { id: "a", name: "a", description: "", model: "", content: "a" },
       { id: "b", name: "b", description: "", model: "", reasoningEffort: "xhigh", content: "b" },
       { id: "c", name: "c", description: "", model: "", reasoningEffort: "max", content: "c" },
+      { id: "d", name: "d", description: "", model: "", reasoningEffort: "turbo", content: "d" },
     ],
   });
   assert.equal(settings.skills[0]?.reasoningEffort, "");
   assert.equal(settings.skills[1]?.reasoningEffort, "xhigh");
-  assert.equal(settings.skills[2]?.reasoningEffort, "");
+  assert.equal(settings.skills[2]?.reasoningEffort, "max");
+  assert.equal(settings.skills[3]?.reasoningEffort, "");
 });
 
 test("resolves request effort, then skill effort, then the default", () => {
@@ -135,7 +138,9 @@ test("resolves request effort, then skill effort, then the default", () => {
   assert.equal(resolveReasoningEffort(settings, { reasoningEffort: "high" }, "none"), "none");
   assert.equal(resolveReasoningEffort(settings, { reasoningEffort: "high" }, ""), "high");
   assert.equal(resolveReasoningEffort(settings, { reasoningEffort: "" }, ""), "low");
-  assert.equal(resolveReasoningEffort({ defaultReasoningEffort: "medium" }, { reasoningEffort: "nope" }, "max"), "medium");
+  assert.equal(resolveReasoningEffort({ defaultReasoningEffort: "medium" }, { reasoningEffort: "nope" }, "max"), "max");
+  assert.equal(resolveReasoningEffort({ defaultReasoningEffort: "max" }, { reasoningEffort: "" }, ""), "max");
+  assert.equal(resolveReasoningEffort({ defaultReasoningEffort: "medium" }, { reasoningEffort: "nope" }, "turbo"), "medium");
 });
 
 test("detects API errors that reject reasoning_effort", () => {
