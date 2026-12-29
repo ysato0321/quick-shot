@@ -1,9 +1,13 @@
 import { isAllowedEndpointUrl } from "./endpoint-url.ts";
 import { normalizeToolPermissions } from "./mcp-tools.ts";
 import {
+  DEFAULT_REASONING_EFFORT,
   defaultSettings,
+  REASONING_EFFORTS,
   type McpServer,
+  type ReasoningEffort,
   type Settings,
+  type Skill,
   type ThemePreference,
 } from "./types.ts";
 
@@ -11,6 +15,37 @@ const THEMES: ThemePreference[] = ["light", "dark", "system"];
 
 export function isThemePreference(value: unknown): value is ThemePreference {
   return typeof value === "string" && THEMES.includes(value as ThemePreference);
+}
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === "string" && REASONING_EFFORTS.includes(value as ReasoningEffort);
+}
+
+/** スキル指定、なければ既定。どちらも不正なら medium。 */
+export function resolveReasoningEffort(
+  settings: Pick<Settings, "defaultReasoningEffort">,
+  skill: Pick<Skill, "reasoningEffort"> | undefined,
+  requested = "",
+): ReasoningEffort {
+  if (isReasoningEffort(requested)) return requested;
+  if (skill && isReasoningEffort(skill.reasoningEffort)) return skill.reasoningEffort;
+  if (isReasoningEffort(settings.defaultReasoningEffort)) return settings.defaultReasoningEffort;
+  return DEFAULT_REASONING_EFFORT;
+}
+
+/** Chat Completions が reasoning_effort を受け付けないときの応答か。 */
+export function isUnsupportedReasoningEffortError(status: number, body: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const text = body.toLowerCase();
+  if (!text.includes("reasoning_effort") && !text.includes("reasoning.effort")) return false;
+  return (
+    text.includes("unsupported") ||
+    text.includes("unknown") ||
+    text.includes("unrecognized") ||
+    text.includes("not supported") ||
+    text.includes("unexpected") ||
+    text.includes("extra inputs")
+  );
 }
 
 export function resolveTheme(theme: ThemePreference, prefersDark: boolean): "light" | "dark" {
@@ -25,7 +60,9 @@ export function normalizeSettings(raw: unknown): Settings {
   const merged: Settings = {
     ...defaults,
     ...(input as Partial<Settings>),
-    skills: Array.isArray(input.skills) ? (input.skills as Settings["skills"]) : defaults.skills,
+    skills: Array.isArray(input.skills)
+      ? input.skills.map(normalizeSkill).filter((skill): skill is Skill => skill !== null)
+      : defaults.skills,
     mcpServers: Array.isArray(input.mcpServers)
       ? input.mcpServers
           .map(normalizeMcpServer)
@@ -46,7 +83,23 @@ export function normalizeSettings(raw: unknown): Settings {
 
   merged.fontSize = Math.min(22, Math.max(12, Number(merged.fontSize) || defaults.fontSize));
   merged.sendKey = merged.sendKey === "mod-enter" ? "mod-enter" : "enter";
+  merged.defaultReasoningEffort = isReasoningEffort(input.defaultReasoningEffort)
+    ? input.defaultReasoningEffort
+    : defaults.defaultReasoningEffort;
   return merged;
+}
+
+function normalizeSkill(raw: unknown): Skill | null {
+  if (!raw || typeof raw !== "object") return null;
+  const input = raw as Record<string, unknown>;
+  return {
+    id: typeof input.id === "string" ? input.id : "",
+    name: typeof input.name === "string" ? input.name : "",
+    description: typeof input.description === "string" ? input.description : "",
+    model: typeof input.model === "string" ? input.model : "",
+    reasoningEffort: isReasoningEffort(input.reasoningEffort) ? input.reasoningEffort : "",
+    content: typeof input.content === "string" ? input.content : "",
+  };
 }
 
 function normalizeMcpServer(raw: unknown): McpServer | null {

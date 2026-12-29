@@ -1,6 +1,6 @@
 use crate::endpoint_url::{check_endpoint_url, http_client_no_total_timeout};
 use crate::mcp::{allocate_openai_tool_name, tool_is_allowed, tools_to_openai, McpClient, McpTool};
-use crate::settings::{McpServer, Settings, Skill};
+use crate::settings::{is_reasoning_effort, McpServer, Settings, Skill};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,9 @@ pub struct ShotRequest {
     /// フロントが選んだモデル。古いリクエストでは空文字列として扱います。
     #[serde(default)]
     pub model: String,
+    /// フロントが決めた思考 effort。古いリクエストでは空文字列として扱います。
+    #[serde(default)]
+    pub reasoning_effort: String,
     /// 実行中ショットをキャンセルするための ID。古いリクエストでは空。
     #[serde(default)]
     pub shot_id: String,
@@ -215,6 +218,7 @@ where
     if model.trim().is_empty() {
         return Err("モデルが指定されていません。設定かスキルでモデルを指定してください".into());
     }
+    let reasoning_effort = resolve_reasoning_effort(settings, skill, &request.reasoning_effort);
     if settings.base_url.trim().is_empty() {
         return Err("Base URL が空です".into());
     }
@@ -305,6 +309,7 @@ where
         let mut body = json!({
             "model": model,
             "messages": messages,
+            "reasoning_effort": reasoning_effort,
         });
         if !openai_tools.is_empty() {
             body["tools"] = json!(openai_tools);
@@ -450,6 +455,39 @@ fn resolve_model(settings: &Settings, skill: &Skill, requested_model: &str) -> S
     } else {
         settings.default_model.trim().to_string()
     }
+}
+
+fn resolve_reasoning_effort(settings: &Settings, skill: &Skill, requested: &str) -> String {
+    let requested = requested.trim();
+    if is_reasoning_effort(requested) {
+        return requested.to_string();
+    }
+    let skill_effort = skill.reasoning_effort.trim();
+    if is_reasoning_effort(skill_effort) {
+        return skill_effort.to_string();
+    }
+    let default_effort = settings.default_reasoning_effort.trim();
+    if is_reasoning_effort(default_effort) {
+        default_effort.to_string()
+    } else {
+        crate::settings::default_reasoning_effort()
+    }
+}
+
+fn reasoning_effort_unsupported(status: reqwest::StatusCode, body: &str) -> bool {
+    if status.as_u16() != 400 && status.as_u16() != 422 {
+        return false;
+    }
+    let text = body.to_ascii_lowercase();
+    if !text.contains("reasoning_effort") && !text.contains("reasoning.effort") {
+        return false;
+    }
+    text.contains("unsupported")
+        || text.contains("unknown")
+        || text.contains("unrecognized")
+        || text.contains("not supported")
+        || text.contains("unexpected")
+        || text.contains("extra inputs")
 }
 
 fn validate_attachments(attachments: &[AttachmentIn]) -> Result<(), String> {
@@ -790,20 +828,33 @@ async fn call_chat(
     // stream: true を付けるとデータが流れ続けるため、タイムアウトを回避できる。
     let mut body = body.clone();
     body["stream"] = json!(true);
-    let mut req = http.post(&url).json(&body);
-    if !settings.api_key.trim().is_empty() {
-        req = req.bearer_auth(settings.api_key.trim());
-    }
-    let response = req
-        .send()
-        .await
-        .map_err(|e| format!("API に接続できません: {e}"))?;
+    let response = post_chat(http, settings, &url, &body).await?;
     check_endpoint_url(response.url().as_str())?;
     let status = response.status();
-    if !status.is_success() {
+    let response = if !status.is_success() {
         let text = response.text().await.unwrap_or_else(|_| String::new());
-        return Err(format!("API エラー {status}\n{text}"));
-    }
+        if body.get("reasoning_effort").is_some() && reasoning_effort_unsupported(status, &text) {
+            let mut retry = body.clone();
+            if let Some(object) = retry.as_object_mut() {
+                object.remove("reasoning_effort");
+            }
+            let retry_response = post_chat(http, settings, &url, &retry).await?;
+            check_endpoint_url(retry_response.url().as_str())?;
+            let retry_status = retry_response.status();
+            if !retry_status.is_success() {
+                let retry_text = retry_response
+                    .text()
+                    .await
+                    .unwrap_or_else(|_| String::new());
+                return Err(format!("API エラー {retry_status}\n{retry_text}"));
+            }
+            retry_response
+        } else {
+            return Err(format!("API エラー {status}\n{text}"));
+        }
+    } else {
+        response
+    };
     let mut message = read_response_message(
         response
             .bytes_stream()
@@ -824,6 +875,21 @@ async fn call_chat(
             .map(|object| object.remove("tool_calls"));
     }
     Ok(json!({ "choices": [{ "message": message }] }))
+}
+
+async fn post_chat(
+    http: &reqwest::Client,
+    settings: &Settings,
+    url: &str,
+    body: &Value,
+) -> Result<reqwest::Response, String> {
+    let mut req = http.post(url).json(body);
+    if !settings.api_key.trim().is_empty() {
+        req = req.bearer_auth(settings.api_key.trim());
+    }
+    req.send()
+        .await
+        .map_err(|e| format!("API に接続できません: {e}"))
 }
 
 fn chat_url(base: &str) -> String {
@@ -1131,6 +1197,7 @@ mod tests {
             prompt: prompt.into(),
             attachments,
             model: String::new(),
+            reasoning_effort: String::new(),
             shot_id: String::new(),
         }
     }
@@ -1200,6 +1267,7 @@ mod tests {
             name: "skill".into(),
             description: String::new(),
             model: "saved-skill-model".into(),
+            reasoning_effort: String::new(),
             content: String::new(),
         };
 
@@ -1219,6 +1287,73 @@ mod tests {
             ),
             "default-model"
         );
+    }
+
+    #[test]
+    fn request_effort_precedes_saved_skill_and_default_effort() {
+        let settings = Settings {
+            default_reasoning_effort: "low".into(),
+            ..Settings::default()
+        };
+        let skill = Skill {
+            id: "skill".into(),
+            name: "skill".into(),
+            description: String::new(),
+            model: String::new(),
+            reasoning_effort: "high".into(),
+            content: String::new(),
+        };
+
+        assert_eq!(
+            resolve_reasoning_effort(&settings, &skill, "xhigh"),
+            "xhigh"
+        );
+        assert_eq!(resolve_reasoning_effort(&settings, &skill, "  "), "high");
+        assert_eq!(
+            resolve_reasoning_effort(
+                &settings,
+                &Skill {
+                    reasoning_effort: String::new(),
+                    ..skill
+                },
+                ""
+            ),
+            "low"
+        );
+        assert_eq!(
+            resolve_reasoning_effort(
+                &Settings {
+                    default_reasoning_effort: "turbo".into(),
+                    ..Settings::default()
+                },
+                &Skill {
+                    id: "skill".into(),
+                    name: "skill".into(),
+                    description: String::new(),
+                    model: String::new(),
+                    reasoning_effort: "minimal".into(),
+                    content: String::new(),
+                },
+                "max"
+            ),
+            "medium"
+        );
+    }
+
+    #[test]
+    fn unsupported_reasoning_effort_errors_are_detected() {
+        assert!(reasoning_effort_unsupported(
+            reqwest::StatusCode::BAD_REQUEST,
+            "Unsupported parameter: 'reasoning_effort' is not supported with this model."
+        ));
+        assert!(!reasoning_effort_unsupported(
+            reqwest::StatusCode::BAD_REQUEST,
+            "model not found"
+        ));
+        assert!(!reasoning_effort_unsupported(
+            reqwest::StatusCode::UNAUTHORIZED,
+            "reasoning_effort is not supported"
+        ));
     }
 
     fn server(id: &str, transport: &str, enabled: bool) -> McpServer {
@@ -1288,6 +1423,7 @@ mod tests {
             name: "daily".into(),
             description: String::new(),
             model: String::new(),
+            reasoning_effort: String::new(),
             content: "調べて答えてください。".into(),
         }
     }
@@ -1305,6 +1441,7 @@ mod tests {
             api_key: String::new(),
             base_url,
             default_model: "mock".into(),
+            default_reasoning_effort: "medium".into(),
             send_key: "enter".into(),
             dark_mode: false,
             theme: "system".into(),
@@ -1321,6 +1458,7 @@ mod tests {
             prompt: "実行".into(),
             attachments: Vec::new(),
             model: String::new(),
+            reasoning_effort: String::new(),
             shot_id: String::new(),
         }
     }
@@ -1656,6 +1794,72 @@ for line in sys.stdin:
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    async fn spawn_effort_mock(
+        reject_effort: bool,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("effort mock");
+        let port = listener.local_addr().expect("port").port();
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = bodies.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let recorded = recorded.clone();
+                tokio::spawn(async move {
+                    let Some((_path, body)) = read_http_request(&mut stream).await else {
+                        return;
+                    };
+                    let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    recorded.lock().unwrap().push(payload.clone());
+                    if reject_effort && payload.get("reasoning_effort").is_some() {
+                        use tokio::io::AsyncWriteExt;
+                        let err = r#"{"error":{"message":"Unsupported parameter: 'reasoning_effort' is not supported with this model."}}"#;
+                        let response = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{err}",
+                            err.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        return;
+                    }
+                    write_http(&mut stream, "text/event-stream", &sse_text("effort-ok")).await;
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1"), bodies)
+    }
+
+    #[tokio::test]
+    async fn shot_sends_the_resolved_reasoning_effort() {
+        let (base, bodies) = spawn_effort_mock(false).await;
+        let mut settings = shot_settings(base, Vec::new());
+        settings.default_reasoning_effort = "high".into();
+        settings.skills[0].reasoning_effort = "low".into();
+        let result = run_shot(&settings, loop_request(), |_| {}, idle_receiver())
+            .await
+            .expect("shot");
+        assert_eq!(result.content, "effort-ok");
+        let sent = bodies.lock().unwrap();
+        assert_eq!(sent[0]["reasoning_effort"], "low");
+    }
+
+    #[tokio::test]
+    async fn shot_retries_without_reasoning_effort_when_the_model_rejects_it() {
+        let (base, bodies) = spawn_effort_mock(true).await;
+        let settings = shot_settings(base, Vec::new());
+        let result = run_shot(&settings, loop_request(), |_| {}, idle_receiver())
+            .await
+            .expect("retry without effort");
+        assert_eq!(result.content, "effort-ok");
+        let sent = bodies.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["reasoning_effort"], "medium");
+        assert!(sent[1].get("reasoning_effort").is_none());
     }
 
     #[tokio::test]

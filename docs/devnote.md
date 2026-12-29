@@ -27,7 +27,8 @@ stdio の引数は設定画面で空白区切りの文字列として編集し�
 - 添付の上限: `src-tauri/src/shot.rs` と `src/lib/types.ts`、`src/lib/attachmentLimits.ts`（#17、#46）
 - 接続先 URL の判定: `src-tauri/src/endpoint_url.rs` と `src/lib/endpoint-url.ts`（#21）
 - 使用モデルの決定: `src-tauri/src/shot.rs` の `resolve_model` と `src/lib/backend.ts`（#33）
-- 古い設定の読み替え: `src-tauri/src/settings.rs` と `src/lib/settings.ts`。旧設定の `darkMode` は両方でテーマへ移しています（#9）
+- 思考 effort の決定: `src-tauri/src/shot.rs` の `resolve_reasoning_effort` と `src/lib/settings.ts` の `resolveReasoningEffort`。リクエスト、スキル、既定の順。Chat Completions には `reasoning_effort` を載せる。モデルがこの項目を拒否したら、同じショットを effort なしで1回だけ送り直す
+- 古い設定の読み替え: `src-tauri/src/settings.rs` と `src/lib/settings.ts`。旧設定の `darkMode` は両方でテーマへ移しています（#9）。思考 effort が無い保存は `medium` にし、スキル側が空なら既定を使う
 
 設定に項目を足すときは、Rust 側に `#[serde(default)]` を付け、フロント側の `normalizeSettings` でも既定値を補います。古い `settings.json` をそのまま読めるようにするためです。
 
@@ -84,6 +85,8 @@ OAuth のブラウザ起動には `open` クレートを使います。`tauri-pl
 空の入力でも送れるので、送信キーの長押しによるキーリピートは `event.repeat` で無視しています。無視しないと、送信後に空になった入力欄から続けて送られます。「ペーストして送信」は、クリップボードが空で添付も無いときは送りません（#31）。
 
 メイン画面で選んだモデルは、送信リクエストの `model` で渡し、保存済みのスキル設定より優先します。設定の保存は完了を待たずに進み、`run_shot` は保存済みの設定を読み直すので、リクエストで渡さないと選ぶ前のモデルが使われることがあります（#33）。
+
+思考 effort も送信リクエストの `reasoningEffort` で渡します。デスクトップ版は保存済み設定を読み直すので、スキルの指定をリクエストに載せないと、保存前の値が使われることがあります。解決順はリクエスト、スキル、既定です。
 
 ## 添付
 

@@ -1,12 +1,19 @@
 export type SendKey = "enter" | "mod-enter";
 export type McpTransport = "stdio" | "http";
 export type ThemePreference = "light" | "dark" | "system";
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
+
+export const REASONING_EFFORTS: ReasoningEffort[] = ["none", "low", "medium", "high", "xhigh"];
+/** 保存が無いときの既定。OpenAI Chat Completions のスキーマ既定に合わせる。 */
+export const DEFAULT_REASONING_EFFORT: ReasoningEffort = "medium";
 
 export type Skill = {
   id: string;
   name: string;
   description: string;
   model: string;
+  /** 空なら既定の思考 effort を使う。none / low / medium / high / xhigh。 */
+  reasoningEffort: string;
   content: string;
 };
 
@@ -32,6 +39,7 @@ export type Settings = {
   apiKey: string;
   baseUrl: string;
   defaultModel: string;
+  defaultReasoningEffort: ReasoningEffort;
   sendKey: SendKey;
   theme: ThemePreference;
   fontSize: number;
@@ -53,6 +61,8 @@ export type ShotRequest = {
   prompt: string;
   attachments: AttachmentPayload[];
   model: string;
+  /** 送信時点で決めた思考 effort。空なら設定から決める。 */
+  reasoningEffort: string;
   /** 実行中ショットをキャンセルするための ID。送信のたびに新しくする。 */
   shotId: string;
 };
@@ -103,6 +113,7 @@ export function defaultSettings(): Settings {
     apiKey: "",
     baseUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o-mini",
+    defaultReasoningEffort: DEFAULT_REASONING_EFFORT,
     sendKey: "enter",
     theme: "system",
     fontSize: 15,

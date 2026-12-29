@@ -3,10 +3,12 @@ import { test } from "node:test";
 import { defaultSettings } from "./types.ts";
 import {
   canFetchModels,
+  isUnsupportedReasoningEffortError,
   modelSelectOptions,
   modelsUrl,
   normalizeSettings,
   parseModelsPayload,
+  resolveReasoningEffort,
   resolveTheme,
 } from "./settings.ts";
 
@@ -105,4 +107,45 @@ test("resolves system theme from the OS preference", () => {
   assert.equal(resolveTheme("system", true), "dark");
   assert.equal(resolveTheme("system", false), "light");
   assert.equal(resolveTheme("light", true), "light");
+});
+
+test("defaults missing reasoning effort to medium and ignores unknown values", () => {
+  assert.equal(defaultSettings().defaultReasoningEffort, "medium");
+  assert.equal(normalizeSettings({}).defaultReasoningEffort, "medium");
+  assert.equal(normalizeSettings({ defaultReasoningEffort: "high" }).defaultReasoningEffort, "high");
+  assert.equal(normalizeSettings({ defaultReasoningEffort: "turbo" }).defaultReasoningEffort, "medium");
+  assert.equal(normalizeSettings({ defaultReasoningEffort: "minimal" }).defaultReasoningEffort, "medium");
+});
+
+test("keeps a skill reasoning effort only when it is one of the allowed values", () => {
+  const settings = normalizeSettings({
+    skills: [
+      { id: "a", name: "a", description: "", model: "", content: "a" },
+      { id: "b", name: "b", description: "", model: "", reasoningEffort: "xhigh", content: "b" },
+      { id: "c", name: "c", description: "", model: "", reasoningEffort: "max", content: "c" },
+    ],
+  });
+  assert.equal(settings.skills[0]?.reasoningEffort, "");
+  assert.equal(settings.skills[1]?.reasoningEffort, "xhigh");
+  assert.equal(settings.skills[2]?.reasoningEffort, "");
+});
+
+test("resolves request effort, then skill effort, then the default", () => {
+  const settings = { defaultReasoningEffort: "low" as const };
+  assert.equal(resolveReasoningEffort(settings, { reasoningEffort: "high" }, "none"), "none");
+  assert.equal(resolveReasoningEffort(settings, { reasoningEffort: "high" }, ""), "high");
+  assert.equal(resolveReasoningEffort(settings, { reasoningEffort: "" }, ""), "low");
+  assert.equal(resolveReasoningEffort({ defaultReasoningEffort: "medium" }, { reasoningEffort: "nope" }, "max"), "medium");
+});
+
+test("detects API errors that reject reasoning_effort", () => {
+  assert.equal(
+    isUnsupportedReasoningEffortError(
+      400,
+      "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
+    ),
+    true,
+  );
+  assert.equal(isUnsupportedReasoningEffortError(400, "model not found"), false);
+  assert.equal(isUnsupportedReasoningEffortError(401, "reasoning_effort is not supported"), false);
 });

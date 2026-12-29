@@ -12,6 +12,8 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub model: String,
+    #[serde(default)]
+    pub reasoning_effort: String,
     pub content: String,
 }
 
@@ -48,6 +50,8 @@ pub struct Settings {
     pub api_key: String,
     pub base_url: String,
     pub default_model: String,
+    #[serde(default = "default_reasoning_effort")]
+    pub default_reasoning_effort: String,
     pub send_key: String,
     #[serde(default)]
     pub dark_mode: bool,
@@ -66,6 +70,7 @@ impl Default for Settings {
             api_key: String::new(),
             base_url: "https://api.openai.com/v1".into(),
             default_model: "gpt-4o-mini".into(),
+            default_reasoning_effort: default_reasoning_effort(),
             send_key: "enter".into(),
             dark_mode: false,
             theme: "system".into(),
@@ -94,10 +99,26 @@ impl Settings {
         if self.send_key != "mod-enter" {
             self.send_key = "enter".into();
         }
+        if !is_reasoning_effort(&self.default_reasoning_effort) {
+            self.default_reasoning_effort = default_reasoning_effort();
+        }
+        for skill in &mut self.skills {
+            if !skill.reasoning_effort.is_empty() && !is_reasoning_effort(&skill.reasoning_effort) {
+                skill.reasoning_effort.clear();
+            }
+        }
         for server in &mut self.mcp_servers {
             normalize_tool_permissions(&mut server.tools);
         }
     }
+}
+
+pub fn default_reasoning_effort() -> String {
+    "medium".into()
+}
+
+pub fn is_reasoning_effort(value: &str) -> bool {
+    matches!(value, "none" | "low" | "medium" | "high" | "xhigh")
 }
 
 fn normalize_tool_permissions(tools: &mut Vec<McpToolPermission>) {
@@ -280,6 +301,35 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.theme, "dark");
         assert!(settings.available_models.is_empty());
+        assert_eq!(settings.default_reasoning_effort, "medium");
+    }
+
+    #[test]
+    fn missing_reasoning_effort_defaults_to_medium_and_invalid_skill_value_is_cleared() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+              "apiKey": "",
+              "baseUrl": "https://api.openai.com/v1",
+              "defaultModel": "gpt-4o-mini",
+              "defaultReasoningEffort": "turbo",
+              "sendKey": "enter",
+              "theme": "system",
+              "fontSize": 15,
+              "skills": [{
+                "id": "s1",
+                "name": "skill",
+                "description": "",
+                "model": "",
+                "reasoningEffort": "minimal",
+                "content": "body"
+              }],
+              "mcpServers": []
+            }"#,
+        )
+        .unwrap();
+        settings.normalize();
+        assert_eq!(settings.default_reasoning_effort, "medium");
+        assert_eq!(settings.skills[0].reasoning_effort, "");
     }
 
     #[test]

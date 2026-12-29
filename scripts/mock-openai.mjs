@@ -37,7 +37,21 @@ const server = http.createServer(async (req, res) => {
           ? last.content.find((part) => part.type === "text")?.text ?? ""
           : "";
     const systemText = typeof system?.content === "string" ? system.content : "";
-    const text = `## モック応答\n\nモデル: \`${body.model}\`\n\nシステム:\n\n${systemText}\n\n受け取った内容:\n\n${userText}`;
+    const effort = typeof body.reasoning_effort === "string" ? body.reasoning_effort : "";
+    const text = `## モック応答\n\nモデル: \`${body.model}\`\n\n思考 effort: \`${effort}\`\n\nシステム:\n\n${systemText}\n\n受け取った内容:\n\n${userText}`;
+    if (body.model === "reject-effort" && body.reasoning_effort) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: {
+            message: "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
+            type: "invalid_request_error",
+            param: "reasoning_effort",
+          },
+        }),
+      );
+      return;
+    }
     // 画面確認で data: を付けない生 JSON の応答も切り替えられるようにする
     if (body.rawStream) {
       res.writeHead(200, {

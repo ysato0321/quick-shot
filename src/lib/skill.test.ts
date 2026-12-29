@@ -7,6 +7,7 @@ test("reads name and model from frontmatter", () => {
 name: 要約
 description: 短くまとめる
 model: gpt-4.1
+reasoning_effort: high
 ---
 
 # ignored
@@ -14,6 +15,7 @@ model: gpt-4.1
   assert.equal(parsed.name, "要約");
   assert.equal(parsed.description, "短くまとめる");
   assert.equal(parsed.model, "gpt-4.1");
+  assert.equal(parsed.reasoningEffort, "high");
   assert.match(parsed.content, /本文/);
 });
 
@@ -21,6 +23,7 @@ test("falls back to the first heading", () => {
   const parsed = parseSkillMarkdown("# 翻訳\n\n日本語にする");
   assert.equal(parsed.name, "翻訳");
   assert.equal(parsed.model, "");
+  assert.equal(parsed.reasoningEffort, "");
 });
 
 test("strips frontmatter from the system prompt", () => {

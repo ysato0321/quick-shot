@@ -16,12 +16,14 @@ import { isTauri, listMcpTools, mcpOAuthLogin, mcpOAuthLogout, mcpOAuthStatus } 
 import { formatMcpArgs, parseMcpArgs } from "./lib/mcp-args";
 import { canFetchMcpTools, mergeListedTools, setToolAllowed } from "./lib/mcp-tools";
 import { endpointUrlError } from "./lib/endpoint-url";
-import { canFetchModels, modelSelectOptions } from "./lib/settings";
+import { canFetchModels, isReasoningEffort, modelSelectOptions } from "./lib/settings";
 import { parseSkillMarkdown } from "./lib/skill";
 import {
   FONT_SIZES,
   newId,
+  REASONING_EFFORTS,
   type McpServer,
+  type ReasoningEffort,
   type Settings,
   type Skill,
   type ThemePreference,
@@ -131,6 +133,7 @@ export default function SettingsView({
       name: "新しいスキル",
       description: "",
       model: "",
+      reasoningEffort: "",
       content: "",
     };
     setDraft((current) => ({ ...current, skills: [...current.skills, skill] }));
@@ -145,6 +148,7 @@ export default function SettingsView({
       patch.name = parsed.name;
       patch.description = parsed.description;
       if (parsed.model) patch.model = parsed.model;
+      if (isReasoningEffort(parsed.reasoningEffort)) patch.reasoningEffort = parsed.reasoningEffort;
     }
     updateSkill(id, patch);
   }
@@ -325,7 +329,10 @@ export default function SettingsView({
                     <IconDoc size={16} />
                     <span>
                       <strong>{skill.name}</strong>
-                      <small>{skill.model || "default-model"}</small>
+                      <small>
+                        {skill.model || "default-model"}
+                        {skill.reasoningEffort ? ` / ${skill.reasoningEffort}` : ""}
+                      </small>
                     </span>
                     {skill.id === selectedSkill?.id && <i className="dot" />}
                   </button>
@@ -372,6 +379,26 @@ export default function SettingsView({
                   </select>
                 </label>
                 <p className="hint">空欄にすると、デフォルトモデルを使用します。</p>
+                <label>
+                  思考 effort（任意）
+                  <select
+                    data-testid="skill-reasoning-effort"
+                    value={selectedSkill.reasoningEffort}
+                    onChange={(event) =>
+                      updateSkill(selectedSkill.id, { reasoningEffort: event.target.value })
+                    }
+                  >
+                    <option value="">
+                      デフォルトの思考 effort を使う（{draft.defaultReasoningEffort}）
+                    </option>
+                    {REASONING_EFFORTS.map((effort) => (
+                      <option key={effort} value={effort}>
+                        {effort}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="hint">空欄にすると、デフォルトの思考 effort を使用します。</p>
                 <footer className="editor-foot">
                   <button
                     type="button"
@@ -724,6 +751,28 @@ export default function SettingsView({
                 </select>
               </label>
               <p className="hint">個別指定がないスキルに使用します。</p>
+              <label>
+                デフォルトの思考 effort
+                <select
+                  data-testid="default-reasoning-effort"
+                  value={draft.defaultReasoningEffort}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      defaultReasoningEffort: event.target.value as ReasoningEffort,
+                    })
+                  }
+                >
+                  {REASONING_EFFORTS.map((effort) => (
+                    <option key={effort} value={effort}>
+                      {effort}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="hint">
+                個別指定がないスキルに使います。対応していないモデルでは、API が拒否したときに effort なしで送り直します。
+              </p>
             </section>
 
             <section className="editor-card">

@@ -2,6 +2,7 @@ export type ParsedSkill = {
   name: string;
   description: string;
   model: string;
+  reasoningEffort: string;
   content: string;
 };
 
@@ -21,6 +22,7 @@ export function parseSkillMarkdown(raw: string): ParsedSkill {
   let name = "";
   let description = "";
   let model = "";
+  let reasoningEffort = "";
 
   if (content.startsWith("---")) {
     const end = content.indexOf("\n---", 3);
@@ -34,6 +36,7 @@ export function parseSkillMarkdown(raw: string): ParsedSkill {
         if (key === "name") name = value;
         if (key === "description") description = value;
         if (key === "model") model = value;
+        if (key === "reasoning_effort" || key === "reasoning-effort") reasoningEffort = value;
       }
     }
   }
@@ -43,7 +46,7 @@ export function parseSkillMarkdown(raw: string): ParsedSkill {
     name = heading?.[1]?.trim() || "無題のスキル";
   }
 
-  return { name, description, model, content };
+  return { name, description, model, reasoningEffort, content };
 }
 
 export function skillSystemPrompt(raw: string): string {
