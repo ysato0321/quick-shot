@@ -50,7 +50,21 @@ pub struct ShotResult {
     pub tool_trace: Vec<String>,
 }
 
-pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotResult, String> {
+/// 思考中にモデルが返した途中の応答。最終応答には含めない。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ShotEvent {
+    Reasoning { text: String },
+}
+
+pub async fn run_shot<F>(
+    settings: &Settings,
+    request: ShotRequest,
+    on_reasoning: F,
+) -> Result<ShotResult, String>
+where
+    F: Fn(&str) + Send + Sync,
+{
     validate_attachments(&request.attachments)?;
 
     let skill = settings
@@ -141,7 +155,7 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
             body["tools"] = json!(openai_tools);
         }
 
-        let response = call_chat(&http, settings, &body).await?;
+        let response = call_chat(&http, settings, &body, &on_reasoning).await?;
         let choice = response
             .pointer("/choices/0/message")
             .cloned()
@@ -461,6 +475,45 @@ fn append_choice_message(message: &mut Value, choice: &Value) {
     }
 }
 
+/// 思考中に返された途中の応答（reasoning_content / reasoning / thinking）を取り出す。
+fn extract_reasoning(value: &Value) -> String {
+    let part = if value.get("choices").is_some() {
+        let Some(choice) = value.pointer("/choices/0") else {
+            return String::new();
+        };
+        choice
+            .get("delta")
+            .or_else(|| choice.get("message"))
+            .unwrap_or(choice)
+    } else if value.get("error").is_some() {
+        // エラーフレームは思考の出力ではない
+        return String::new();
+    } else {
+        value
+    };
+    for key in ["reasoning_content", "reasoning", "thinking"] {
+        if let Some(Value::String(text)) = part.get(key) {
+            if !text.is_empty() {
+                return text.clone();
+            }
+        }
+        if let Some(Value::Array(items)) = part.get(key) {
+            let mut joined = String::new();
+            for item in items {
+                if let Some(text) = item.as_str() {
+                    joined.push_str(text);
+                } else if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
+                    joined.push_str(text);
+                }
+            }
+            if !joined.is_empty() {
+                return joined;
+            }
+        }
+    }
+    String::new()
+}
+
 /// 応答の断片から、ツール呼び出しを含む完成メッセージを組み立てる。
 /// `choices` が無いメッセージ形式（生 JSON）も受け付ける。
 fn assemble_response_message(chunks: &[Value]) -> Value {
@@ -482,7 +535,11 @@ fn assemble_response_message(chunks: &[Value]) -> Value {
 
 /// ストリーミング（SSE）または非ストリームの応答を1行ずつ読んで、完了メッセージを組み立てる。
 /// 行が来ないまま止まったときはアイドルタイムアウトで失敗にする。
-async fn read_response_message<S, E>(mut stream: S, idle_timeout: Duration) -> Result<Value, String>
+async fn read_response_message<S, E>(
+    mut stream: S,
+    idle_timeout: Duration,
+    on_reasoning: &(dyn Fn(&str) + Send + Sync),
+) -> Result<Value, String>
 where
     S: Stream<Item = Result<Vec<u8>, E>> + Unpin,
     E: std::fmt::Display,
@@ -515,6 +572,10 @@ where
                     eprintln!("API のストリームでエラー通知: {error}");
                     continue;
                 }
+                let reasoning = extract_reasoning(&value);
+                if !reasoning.is_empty() {
+                    on_reasoning(&reasoning);
+                }
                 chunks.push(value);
             }
         }
@@ -524,6 +585,10 @@ where
         let value: Value = serde_json::from_str(&remainder)
             .map_err(|e| format!("応答の JSON が不正です: {e}\n{remainder}"))?;
         if value.get("error").is_none() {
+            let reasoning = extract_reasoning(&value);
+            if !reasoning.is_empty() {
+                on_reasoning(&reasoning);
+            }
             chunks.push(value);
         }
     }
@@ -540,6 +605,7 @@ async fn call_chat(
     http: &reqwest::Client,
     settings: &Settings,
     body: &Value,
+    on_reasoning: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<Value, String> {
     let url = chat_url(&settings.base_url);
     check_endpoint_url(&url)?;
@@ -566,6 +632,7 @@ async fn call_chat(
             .bytes_stream()
             .map(|item| item.map(|bytes| bytes.to_vec())),
         STREAM_IDLE_TIMEOUT,
+        on_reasoning,
     )
     .await?;
     if message
@@ -773,7 +840,7 @@ mod tests {
                     data: [DONE]\n\n";
         let stream =
             futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
-        let message = read_response_message(stream, Duration::from_secs(5))
+        let message = read_response_message(stream, Duration::from_secs(5), &|_| {})
             .await
             .expect("stream");
         assert_eq!(message["content"], "あい");
@@ -786,7 +853,7 @@ mod tests {
         let body = "{\"content\":\"\\n\\nこの画像、女体描写が最高に凝縮されてるね。\",\"finish_reason\":\"stop\",\"role\":\"assistant\"}\n";
         let stream =
             futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
-        let message = read_response_message(stream, Duration::from_secs(5))
+        let message = read_response_message(stream, Duration::from_secs(5), &|_| {})
             .await
             .expect("raw json");
         assert_eq!(
@@ -803,17 +870,74 @@ mod tests {
                     data: {\"choices\":[{\"delta\":{\"content\":\"続き\"}}]}\n\n";
         let stream =
             futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
-        let message = read_response_message(stream, Duration::from_secs(5))
+        let message = read_response_message(stream, Duration::from_secs(5), &|_| {})
             .await
             .expect("skip error frame");
         assert_eq!(message["content"], "続き");
+    }
+
+    #[test]
+    fn reasoning_event_serializes_with_the_frontend_shape() {
+        let event = ShotEvent::Reasoning {
+            text: "思考中".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({ "type": "reasoning", "text": "思考中" })
+        );
+    }
+
+    #[tokio::test]
+    async fn reasoning_content_is_emitted_and_excluded_from_the_final_message() {
+        let body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"考え\"}}]}\n\n\
+                    data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"中\"}}]}\n\n\
+                    data: {\"choices\":[{\"delta\":{\"content\":\"答え\"}}]}\n\n\
+                    data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                    data: [DONE]\n\n";
+        let stream =
+            futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
+        let reasoning = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = reasoning.clone();
+        let on_reasoning = move |text: &str| {
+            recorder.lock().unwrap().push(text.to_string());
+        };
+        let message = read_response_message(stream, Duration::from_secs(5), &on_reasoning)
+            .await
+            .expect("reasoning stream");
+        assert_eq!(
+            reasoning.lock().unwrap().as_slice(),
+            ["考え".to_string(), "中".to_string()].as_slice()
+        );
+        assert_eq!(message["content"], "答え");
+        assert_eq!(extract_text(&message), "答え");
+    }
+
+    #[tokio::test]
+    async fn reasoning_field_is_emitted_but_not_in_content() {
+        let body = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"思考\"}}]}\n\n\
+                    data: {\"choices\":[{\"delta\":{\"content\":\"回答\"}}]}\n\n";
+        let stream =
+            futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
+        let reasoning = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = reasoning.clone();
+        let on_reasoning = move |text: &str| {
+            recorder.lock().unwrap().push(text.to_string());
+        };
+        let message = read_response_message(stream, Duration::from_secs(5), &on_reasoning)
+            .await
+            .expect("reasoning field");
+        assert_eq!(
+            reasoning.lock().unwrap().as_slice(),
+            ["思考".to_string()].as_slice()
+        );
+        assert_eq!(extract_text(&message), "回答");
     }
 
     #[tokio::test]
     async fn response_message_fails_when_no_line_arrives() {
         // データが1つも来ないまま流れ続ける。アイドルタイムアウトで失敗する
         let stream = futures_util::stream::pending::<Result<Vec<u8>, std::io::Error>>();
-        let err = read_response_message(stream, Duration::from_millis(50))
+        let err = read_response_message(stream, Duration::from_millis(50), &|_| {})
             .await
             .expect_err("idle timeout");
         assert!(

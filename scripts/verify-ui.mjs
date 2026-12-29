@@ -301,6 +301,52 @@ try {
     assert.equal(await page.locator("article.card.error").count(), 0);
   });
 
+  await step("思考中の出力は実行中だけ表示し、完了後は隠してコピーにも含めない", async () => {
+    // 思考中の出力（reasoning_content）を最終応答と別に流す API を再現する
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.__reasoningFetch = false;
+      window.fetch = async (input, init) => {
+        if (window.__reasoningFetch && String(input).endsWith("/chat/completions") && init?.body) {
+          const body = JSON.parse(String(init.body));
+          init.body = JSON.stringify({ ...body, reasoning: true, reasoningDelay: 1500 });
+        }
+        return original(input, init);
+      };
+    });
+    await page.evaluate(() => {
+      // 前の手順で切り替えた生 JSON の応答を元に戻す
+      window.__rawStreamFetch = false;
+      window.__reasoningFetch = true;
+    });
+    await prompt.fill("REASONING-MARKER");
+    await prompt.press("Enter");
+    const reasoningCard = cards.filter({ hasText: "REASONING-MARKER" }).first();
+    await reasoningCard.locator(".thinking-text").waitFor();
+    await reasoningCard.getByText("THINK-PART-2").waitFor();
+    assert.equal(await reasoningCard.locator(".pill.run").count(), 1, "実行中に思考中の出力が表示されていません");
+    assert.equal(
+      await reasoningCard.getByRole("button", { name: /コピー/ }).count(),
+      0,
+      "実行中からコピーボタンが出ています",
+    );
+    await reasoningCard.getByText("完了").waitFor();
+    assert.equal(await reasoningCard.locator(".thinking").count(), 0, "完了後も思考中の出力が表示されています");
+    assert.equal(
+      (await reasoningCard.innerText()).includes("THINK-PART"),
+      false,
+      "思考中の出力が最終応答に混ざっています",
+    );
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await reasoningCard.getByRole("button", { name: /コピー/ }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(copied.includes("モック応答"), "コピーした内容に最終応答がありません");
+    assert.equal(copied.includes("THINK-PART"), false, "思考中の出力がコピー対象に含まれています");
+    await page.evaluate(() => {
+      window.__reasoningFetch = false;
+    });
+  });
+
   await step("API が落ちているとエラーになり、復旧後に再試行できる", async () => {
     await stop(mock);
     await prompt.fill("RETRY-MARKER");

@@ -62,6 +62,12 @@ export type ShotResult = {
   toolTrace: string[];
 };
 
+/** 思考中にモデルが返した途中の応答。最終応答には含めない。 */
+export type ShotEvent = {
+  type: "reasoning";
+  text: string;
+};
+
 export type CardStatus = "running" | "done" | "error";
 
 export type ResultCard = {
@@ -70,6 +76,8 @@ export type ResultCard = {
   prompt: string;
   status: CardStatus;
   content: string;
+  /** 待ち時間に表示する思考中の出力。完了後は表示もコピーもしない。 */
+  thinking: string;
   error: string;
   model: string;
   toolRounds: number;

@@ -319,6 +319,7 @@ export default function App() {
       prompt: nextPrompt,
       status: "running",
       content: "",
+      thinking: "",
       error: "",
       model,
       toolRounds: 0,
@@ -341,11 +342,17 @@ export default function App() {
   ) {
     setCards((current) =>
       current.map((card) =>
-        card.id === id ? { ...card, status: "running", error: "", skillName } : card,
+        card.id === id ? { ...card, status: "running", error: "", skillName, thinking: "" } : card,
       ),
     );
     try {
-      const result = await runShot(request, requestSettings);
+      const result = await runShot(request, requestSettings, (event) => {
+        if (event.type !== "reasoning" || !event.text) return;
+        const text = event.text;
+        setCards((current) =>
+          current.map((card) => (card.id === id ? { ...card, thinking: card.thinking + text } : card)),
+        );
+      });
       setCards((current) =>
         current.map((card) =>
           card.id === id
@@ -766,7 +773,15 @@ function ResultCardView({
           )}
         </div>
       </header>
-      {card.status === "running" && <p className="muted">応答を待っています…</p>}
+      {card.status === "running" &&
+        (card.thinking ? (
+          <div className="thinking">
+            <p className="muted">モデルが思考中に返した内容です（最終応答には含めず、コピーされません）</p>
+            <p className="thinking-text">{card.thinking}</p>
+          </div>
+        ) : (
+          <p className="muted">応答を待っています…</p>
+        ))}
       {card.status === "error" && <pre className="error-box">{card.error}</pre>}
       {card.status === "done" && (
         <div className="markdown">

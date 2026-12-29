@@ -9,7 +9,8 @@ mod shot;
 use mcp::{fetch_server_tools, merge_tool_permissions};
 use serde::Serialize;
 use settings::{McpServer, McpToolPermission, Settings};
-use shot::{ShotRequest, ShotResult};
+use shot::{ShotEvent, ShotRequest, ShotResult};
+use tauri::ipc::Channel;
 use tauri::AppHandle;
 
 #[derive(Debug, Serialize)]
@@ -31,9 +32,18 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn run_shot(app: AppHandle, request: ShotRequest) -> Result<ShotResult, String> {
+async fn run_shot(
+    app: AppHandle,
+    request: ShotRequest,
+    on_event: Channel<ShotEvent>,
+) -> Result<ShotResult, String> {
     let settings = settings::load(&app)?;
-    shot::run_shot(&settings, request).await
+    shot::run_shot(&settings, request, |text| {
+        let _ = on_event.send(ShotEvent::Reasoning {
+            text: text.to_string(),
+        });
+    })
+    .await
 }
 
 #[tauri::command]

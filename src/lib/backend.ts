@@ -1,14 +1,15 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { validateAttachments } from "./attachmentLimits";
 import { endpointUrlError } from "./endpoint-url";
 import { buildMessages } from "./shot-messages";
-import { readStreamMessage } from "./stream-response.ts";
+import { readStreamMessage } from "./stream-response";
 import { loadBrowserSettings, saveBrowserSettings } from "./secretStorage";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
 import {
   type McpServer,
   type McpToolPermission,
   type Settings,
+  type ShotEvent,
   type ShotRequest,
   type ShotResult,
 } from "./types";
@@ -69,11 +70,18 @@ export async function listMcpTools(server: McpServer): Promise<McpToolPermission
   throw new Error("MCP のツール一覧はデスクトップ版で取得できます。");
 }
 
-export async function runShot(request: ShotRequest, settings: Settings): Promise<ShotResult> {
+export async function runShot(
+  request: ShotRequest,
+  settings: Settings,
+  onEvent?: (event: ShotEvent) => void,
+): Promise<ShotResult> {
   if (isTauri()) {
-    return invoke<ShotResult>("run_shot", { request });
+    // 思考中の出力は最終応答と別に、実行中だけ Channel で受け取る
+    const on_event = new Channel<ShotEvent>();
+    if (onEvent) on_event.onmessage = (event) => onEvent(event);
+    return invoke<ShotResult>("run_shot", { request, onEvent: on_event });
   }
-  return runShotInBrowser(request, settings);
+  return runShotInBrowser(request, settings, onEvent);
 }
 
 function assertBrowserEndpoint(url: string): void {
@@ -106,7 +114,11 @@ async function listModelsInBrowser(baseUrl: string, apiKey: string): Promise<str
   return models;
 }
 
-async function runShotInBrowser(request: ShotRequest, settings: Settings): Promise<ShotResult> {
+async function runShotInBrowser(
+  request: ShotRequest,
+  settings: Settings,
+  onEvent?: (event: ShotEvent) => void,
+): Promise<ShotResult> {
   const attachmentError = validateAttachments(request.attachments);
   if (attachmentError) throw new Error(attachmentError);
   const skill = settings.skills.find((item) => item.id === request.skillId);
@@ -141,7 +153,7 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
     throw new Error(`API エラー ${response.status}\n${body}`);
   }
   if (!response.body) throw new Error("ストリーミング応答がありません");
-  const message = await readStreamMessage(response.body);
+  const message = await readStreamMessage(response.body, onEvent);
   const content = message.content;
   return {
     content: typeof content === "string" ? content : JSON.stringify(content ?? ""),
