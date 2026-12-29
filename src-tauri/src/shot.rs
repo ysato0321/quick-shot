@@ -1,14 +1,19 @@
 use crate::endpoint_url::{check_endpoint_url, http_client_no_total_timeout};
 use crate::mcp::{allocate_openai_tool_name, tool_is_allowed, tools_to_openai, McpClient, McpTool};
-use crate::settings::{Settings, Skill};
+use crate::settings::{McpServer, Settings, Skill};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+use tokio::sync::watch;
 
 const MAX_TOOL_ROUNDS: usize = 5;
+/// キャンセルしたショットが返す文言。フロントも同じ文を使う。
+pub const SHOT_CANCELLED: &str = "ショットをキャンセルしました";
+const FINISHED_SHOT_CAP: usize = 256;
 const MAX_FILES: usize = 10;
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
@@ -39,6 +44,9 @@ pub struct ShotRequest {
     /// フロントが選んだモデル。古いリクエストでは空文字列として扱います。
     #[serde(default)]
     pub model: String,
+    /// 実行中ショットをキャンセルするための ID。古いリクエストでは空。
+    #[serde(default)]
+    pub shot_id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,14 +65,144 @@ pub enum ShotEvent {
     Reasoning { text: String },
 }
 
+/// 有効な MCP がすべて stdio ならラウンド上限なし。HTTP が1つでもあれば5。
+/// 有効な MCP が無いショットは、ツールが返っても従来どおり5で止める。
+pub fn tool_round_limit(servers: &[McpServer]) -> Option<usize> {
+    let enabled: Vec<&McpServer> = servers.iter().filter(|server| server.enabled).collect();
+    if enabled.is_empty() {
+        return Some(MAX_TOOL_ROUNDS);
+    }
+    if enabled.iter().any(|server| server.transport == "http") {
+        return Some(MAX_TOOL_ROUNDS);
+    }
+    None
+}
+
+struct ShotRegistry {
+    running: HashMap<String, watch::Sender<bool>>,
+    pending: HashSet<String>,
+    finished: HashSet<String>,
+    finished_order: Vec<String>,
+}
+
+impl ShotRegistry {
+    fn new() -> Self {
+        Self {
+            running: HashMap::new(),
+            pending: HashSet::new(),
+            finished: HashSet::new(),
+            finished_order: Vec::new(),
+        }
+    }
+
+    fn remember_finished(&mut self, shot_id: &str) {
+        if self.finished.insert(shot_id.to_string()) {
+            self.finished_order.push(shot_id.to_string());
+        }
+        while self.finished_order.len() > FINISHED_SHOT_CAP {
+            let old = self.finished_order.remove(0);
+            self.finished.remove(&old);
+        }
+    }
+}
+
+fn shot_registry() -> &'static Mutex<ShotRegistry> {
+    static REGISTRY: OnceLock<Mutex<ShotRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(ShotRegistry::new()))
+}
+
+fn cancelled_receiver() -> watch::Receiver<bool> {
+    static CANCELLED: OnceLock<watch::Sender<bool>> = OnceLock::new();
+    CANCELLED.get_or_init(|| watch::channel(true).0).subscribe()
+}
+
+fn idle_receiver() -> watch::Receiver<bool> {
+    static IDLE: OnceLock<watch::Sender<bool>> = OnceLock::new();
+    IDLE.get_or_init(|| watch::channel(false).0).subscribe()
+}
+
+/// ショット開始を登録する。開始前にキャンセルされていれば、最初からキャンセル済みの受信側を返す。
+pub fn begin_shot(shot_id: &str) -> watch::Receiver<bool> {
+    if shot_id.trim().is_empty() {
+        return idle_receiver();
+    }
+    let mut registry = shot_registry()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    registry.finished.remove(shot_id);
+    registry.finished_order.retain(|id| id != shot_id);
+    if registry.pending.remove(shot_id) {
+        registry.remember_finished(shot_id);
+        return cancelled_receiver();
+    }
+    let (tx, rx) = watch::channel(false);
+    registry.running.insert(shot_id.to_string(), tx);
+    rx
+}
+
+pub fn cancel_shot(shot_id: &str) {
+    if shot_id.trim().is_empty() {
+        return;
+    }
+    let mut registry = shot_registry()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if registry.finished.contains(shot_id) {
+        return;
+    }
+    if let Some(tx) = registry.running.get(shot_id) {
+        let _ = tx.send(true);
+        return;
+    }
+    registry.pending.insert(shot_id.to_string());
+}
+
+pub fn end_shot(shot_id: &str) {
+    if shot_id.trim().is_empty() {
+        return;
+    }
+    let mut registry = shot_registry()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    registry.running.remove(shot_id);
+    registry.pending.remove(shot_id);
+    registry.remember_finished(shot_id);
+}
+
+fn shot_cancelled(cancel: &watch::Receiver<bool>) -> bool {
+    *cancel.borrow()
+}
+
+async fn unless_cancelled<T>(
+    cancel: &watch::Receiver<bool>,
+    fut: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    let mut cancel = cancel.clone();
+    if shot_cancelled(&cancel) {
+        return Err(SHOT_CANCELLED.into());
+    }
+    tokio::select! {
+        biased;
+        changed = cancel.wait_for(|flag| *flag) => {
+            let _ = changed;
+            Err(SHOT_CANCELLED.into())
+        }
+        result = fut => Ok(result),
+    }
+}
+
 pub async fn run_shot<F>(
     settings: &Settings,
     request: ShotRequest,
     on_reasoning: F,
+    cancel: watch::Receiver<bool>,
 ) -> Result<ShotResult, String>
 where
     F: Fn(&str) + Send + Sync,
 {
+    if shot_cancelled(&cancel) {
+        return Err(SHOT_CANCELLED.into());
+    }
     validate_attachments(&request.attachments)?;
 
     let skill = settings
@@ -89,9 +227,27 @@ where
     let mut tool_trace: Vec<String> = Vec::new();
 
     for server in settings.mcp_servers.iter().filter(|s| s.enabled) {
-        match McpClient::connect(server).await {
-            Ok(mut client) => match client.list_tools().await {
-                Ok(listed) => {
+        if shot_cancelled(&cancel) {
+            clients.clear();
+            return Err(SHOT_CANCELLED.into());
+        }
+        match unless_cancelled(&cancel, McpClient::connect(server)).await {
+            Err(err) => {
+                clients.clear();
+                return Err(err);
+            }
+            Ok(Err(err)) => {
+                tool_trace.push(format!("{}: 接続に失敗 ({err})", server.name));
+            }
+            Ok(Ok(mut client)) => match unless_cancelled(&cancel, client.list_tools()).await {
+                Err(err) => {
+                    clients.clear();
+                    return Err(err);
+                }
+                Ok(Err(err)) => {
+                    tool_trace.push(format!("{}: ツール一覧の取得に失敗 ({err})", server.name));
+                }
+                Ok(Ok(listed)) => {
                     for item in listed {
                         let name = item
                             .get("name")
@@ -129,13 +285,7 @@ where
                     }
                     clients.insert(server.id.clone(), client);
                 }
-                Err(err) => {
-                    tool_trace.push(format!("{}: ツール一覧の取得に失敗 ({err})", server.name));
-                }
             },
-            Err(err) => {
-                tool_trace.push(format!("{}: 接続に失敗 ({err})", server.name));
-            }
         }
     }
 
@@ -145,8 +295,13 @@ where
 
     let openai_tools = tools_to_openai(&tools);
     let mut tool_rounds = 0usize;
+    let round_limit = tool_round_limit(&settings.mcp_servers);
 
     loop {
+        if shot_cancelled(&cancel) {
+            clients.clear();
+            return Err(SHOT_CANCELLED.into());
+        }
         let mut body = json!({
             "model": model,
             "messages": messages,
@@ -155,7 +310,15 @@ where
             body["tools"] = json!(openai_tools);
         }
 
-        let response = call_chat(&http, settings, &body, &on_reasoning).await?;
+        let response =
+            match unless_cancelled(&cancel, call_chat(&http, settings, &body, &on_reasoning)).await
+            {
+                Ok(result) => result?,
+                Err(err) => {
+                    clients.clear();
+                    return Err(err);
+                }
+            };
         let choice = response
             .pointer("/choices/0/message")
             .cloned()
@@ -177,7 +340,7 @@ where
             });
         }
 
-        if tool_rounds >= MAX_TOOL_ROUNDS {
+        if round_limit.is_some_and(|limit| tool_rounds >= limit) {
             let content = extract_text(&choice);
             let note = if content.trim().is_empty() {
                 "ツール呼び出しが最大5ラウンドに達したため停止しました。".to_string()
@@ -196,6 +359,10 @@ where
         messages.push(choice);
 
         for call in tool_calls {
+            if shot_cancelled(&cancel) {
+                clients.clear();
+                return Err(SHOT_CANCELLED.into());
+            }
             let call_id = call
                 .get("id")
                 .and_then(|v| v.as_str())
@@ -225,13 +392,23 @@ where
                         tool.server_name, tool.name
                     ));
                     format!("ツール「{}」は許可されていません", tool.name)
-                } else if let Some(client) = clients.get_mut(&tool.server_id) {
-                    match client.call_tool(&tool.name, args).await {
-                        Ok(text) => {
+                } else if clients.contains_key(&tool.server_id) {
+                    let outcome = {
+                        let client = clients
+                            .get_mut(&tool.server_id)
+                            .expect("直前に接続済みを確認している");
+                        unless_cancelled(&cancel, client.call_tool(&tool.name, args)).await
+                    };
+                    match outcome {
+                        Err(err) => {
+                            clients.clear();
+                            return Err(err);
+                        }
+                        Ok(Ok(text)) => {
                             tool_trace.push(format!("{} / {} → 完了", tool.server_name, tool.name));
                             text
                         }
-                        Err(err) => {
+                        Ok(Err(err)) => {
                             tool_trace.push(format!(
                                 "{} / {} → 失敗 ({err})",
                                 tool.server_name, tool.name
@@ -954,6 +1131,7 @@ mod tests {
             prompt: prompt.into(),
             attachments,
             model: String::new(),
+            shot_id: String::new(),
         }
     }
 
@@ -1041,5 +1219,463 @@ mod tests {
             ),
             "default-model"
         );
+    }
+
+    fn server(id: &str, transport: &str, enabled: bool) -> McpServer {
+        McpServer {
+            id: id.into(),
+            name: id.into(),
+            enabled,
+            transport: transport.into(),
+            command: String::new(),
+            args: Vec::new(),
+            env: String::new(),
+            url: String::new(),
+            tools: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn stdio_only_shots_have_no_round_limit() {
+        assert_eq!(tool_round_limit(&[server("a", "stdio", true)]), None);
+        assert_eq!(
+            tool_round_limit(&[server("a", "stdio", true), server("b", "stdio", true)]),
+            None
+        );
+        // 無効な HTTP はショットに含まれない
+        assert_eq!(
+            tool_round_limit(&[server("a", "stdio", true), server("b", "http", false)]),
+            None
+        );
+    }
+
+    #[test]
+    fn http_or_mixed_or_no_mcp_shots_keep_five_rounds() {
+        assert_eq!(tool_round_limit(&[]), Some(5));
+        assert_eq!(tool_round_limit(&[server("a", "stdio", false)]), Some(5));
+        assert_eq!(tool_round_limit(&[server("h", "http", true)]), Some(5));
+        assert_eq!(
+            tool_round_limit(&[server("a", "stdio", true), server("h", "http", true)]),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn cancel_before_start_is_visible_when_the_shot_begins() {
+        let id = format!("pending-{}", uuid::Uuid::new_v4());
+        cancel_shot(&id);
+        let cancel = begin_shot(&id);
+        assert!(*cancel.borrow());
+        end_shot(&id);
+    }
+
+    #[test]
+    fn cancel_stops_only_the_named_running_shot() {
+        let first = format!("run-a-{}", uuid::Uuid::new_v4());
+        let second = format!("run-b-{}", uuid::Uuid::new_v4());
+        let first_rx = begin_shot(&first);
+        let second_rx = begin_shot(&second);
+        cancel_shot(&first);
+        assert!(*first_rx.borrow());
+        assert!(!*second_rx.borrow());
+        end_shot(&first);
+        end_shot(&second);
+    }
+
+    fn skill() -> Skill {
+        Skill {
+            id: "daily".into(),
+            name: "daily".into(),
+            description: String::new(),
+            model: String::new(),
+            content: "調べて答えてください。".into(),
+        }
+    }
+
+    fn allowed_echo() -> crate::settings::McpToolPermission {
+        crate::settings::McpToolPermission {
+            name: "echo".into(),
+            description: String::new(),
+            allowed: true,
+        }
+    }
+
+    fn shot_settings(base_url: String, servers: Vec<McpServer>) -> Settings {
+        Settings {
+            api_key: String::new(),
+            base_url,
+            default_model: "mock".into(),
+            send_key: "enter".into(),
+            dark_mode: false,
+            theme: "system".into(),
+            font_size: 15,
+            skills: vec![skill()],
+            mcp_servers: servers,
+            available_models: Vec::new(),
+        }
+    }
+
+    fn loop_request() -> ShotRequest {
+        ShotRequest {
+            skill_id: "daily".into(),
+            prompt: "実行".into(),
+            attachments: Vec::new(),
+            model: String::new(),
+            shot_id: String::new(),
+        }
+    }
+
+    async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<(String, String)> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        loop {
+            let n = stream.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(header_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.split_once(':').and_then(|(name, value)| {
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                    })
+                    .unwrap_or(0);
+                let mut body = buf[header_end + 4..].to_vec();
+                while body.len() < length {
+                    let n = stream.read(&mut tmp).await.ok()?;
+                    if n == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&tmp[..n]);
+                }
+                body.truncate(length);
+                let path = headers
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+                return Some((path, String::from_utf8_lossy(&body).into_owned()));
+            }
+        }
+    }
+
+    async fn write_http(stream: &mut tokio::net::TcpStream, content_type: &str, body: &str) {
+        use tokio::io::AsyncWriteExt;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+    }
+
+    fn sse_tool_call(name: &str) -> String {
+        format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({
+                "choices": [{
+                    "delta": {
+                        "role": "assistant",
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": { "name": name, "arguments": "{}" }
+                        }]
+                    },
+                    "finish_reason": "tool_calls"
+                }]
+            })
+        )
+    }
+
+    fn sse_text(text: &str) -> String {
+        format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({
+                "choices": [{
+                    "delta": { "role": "assistant", "content": text },
+                    "finish_reason": "stop"
+                }]
+            })
+        )
+    }
+
+    /// `finish_after` 回ツール結果が戻るまで tool_calls を返し、その後に本文を返す。
+    /// `finish_after` が None なら、ツール呼び出しを返し続ける。
+    async fn spawn_chat_mock(finish_after: Option<usize>, hang: bool) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("chat mock");
+        let port = listener.local_addr().expect("port").port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let Some((_path, body)) = read_http_request(&mut stream).await else {
+                        return;
+                    };
+                    if hang {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        return;
+                    }
+                    let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let tool_results = payload
+                        .get("messages")
+                        .and_then(|v| v.as_array())
+                        .map(|messages| {
+                            messages
+                                .iter()
+                                .filter(|message| {
+                                    message.get("role").and_then(|v| v.as_str()) == Some("tool")
+                                })
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    let tool_name = payload
+                        .pointer("/tools/0/function/name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("missing")
+                        .to_string();
+                    let done = finish_after.is_some_and(|limit| tool_results >= limit);
+                    let body = if done {
+                        sse_text("最終回答")
+                    } else {
+                        sse_tool_call(&tool_name)
+                    };
+                    write_http(&mut stream, "text/event-stream", &body).await;
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/v1")
+    }
+
+    async fn spawn_http_mcp() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("mcp mock");
+        let port = listener.local_addr().expect("port").port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let Some((_path, body)) = read_http_request(&mut stream).await else {
+                        return;
+                    };
+                    let payload: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let id = payload.get("id").cloned().unwrap_or(Value::Null);
+                    let method = payload.get("method").and_then(|v| v.as_str()).unwrap_or("");
+                    let result = match method {
+                        "initialize" => json!({
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": {},
+                            "serverInfo": { "name": "mock", "version": "0" }
+                        }),
+                        "tools/list" => json!({
+                            "tools": [{
+                                "name": "echo",
+                                "description": "echo",
+                                "inputSchema": { "type": "object", "properties": {} }
+                            }]
+                        }),
+                        "tools/call" => json!({
+                            "content": [{ "type": "text", "text": "ok" }]
+                        }),
+                        _ => json!({}),
+                    };
+                    let response = if payload.get("id").is_some() {
+                        json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
+                    } else {
+                        "{}".into()
+                    };
+                    write_http(&mut stream, "application/json", &response).await;
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/mcp")
+    }
+
+    fn write_stdio_mock(hang: bool) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("quick-shot-mcp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("mock_mcp.py");
+        let pid_file = dir.join("pid");
+        let hang_flag = if hang { "1" } else { "0" };
+        std::fs::write(
+            &script,
+            format!(
+                r#"import json, os, sys, time
+open({pid:?}, "w").write(str(os.getpid()))
+hang = {hang_flag} == "1"
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg.get("method")
+    if method == "initialize":
+        result = {{"protocolVersion": "2024-11-05", "capabilities": {{}}, "serverInfo": {{"name": "mock", "version": "0"}}}}
+    elif method == "tools/list":
+        result = {{"tools": [{{"name": "echo", "description": "echo", "inputSchema": {{"type": "object", "properties": {{}}}}}}]}}
+    elif method == "tools/call":
+        if hang:
+            time.sleep(60)
+        result = {{"content": [{{"type": "text", "text": "ok"}}]}}
+    else:
+        result = {{}}
+    sys.stdout.write(json.dumps({{"jsonrpc": "2.0", "id": msg["id"], "result": result}}) + "\n")
+    sys.stdout.flush()
+"#,
+                pid = pid_file.to_string_lossy(),
+            ),
+        )
+        .expect("script");
+        (script, pid_file)
+    }
+
+    fn stdio_server(id: &str, script: &std::path::Path) -> McpServer {
+        McpServer {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            transport: "stdio".into(),
+            command: "python3".into(),
+            args: vec![script.to_string_lossy().into_owned()],
+            env: String::new(),
+            url: String::new(),
+            tools: vec![allowed_echo()],
+        }
+    }
+
+    fn http_server(id: &str, url: String) -> McpServer {
+        McpServer {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            transport: "http".into(),
+            command: String::new(),
+            args: Vec::new(),
+            env: String::new(),
+            url,
+            tools: vec![allowed_echo()],
+        }
+    }
+
+    fn pid_alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[tokio::test]
+    async fn http_mcp_shot_stops_after_five_tool_rounds() {
+        let base = spawn_chat_mock(None, false).await;
+        let mcp = spawn_http_mcp().await;
+        let settings = shot_settings(base, vec![http_server("http1", mcp)]);
+        let result = run_shot(&settings, loop_request(), |_| {}, idle_receiver())
+            .await
+            .expect("shot");
+        assert_eq!(result.tool_rounds, 5);
+        assert!(result.content.contains("最大5ラウンド"));
+    }
+
+    #[tokio::test]
+    async fn mixed_mcp_shot_stops_after_five_tool_rounds() {
+        let base = spawn_chat_mock(None, false).await;
+        let mcp = spawn_http_mcp().await;
+        let (script, _pid) = write_stdio_mock(false);
+        let settings = shot_settings(
+            base,
+            vec![stdio_server("stdio1", &script), http_server("http1", mcp)],
+        );
+        let result = run_shot(&settings, loop_request(), |_| {}, idle_receiver())
+            .await
+            .expect("shot");
+        assert_eq!(result.tool_rounds, 5);
+        assert!(result.content.contains("最大5ラウンド"));
+    }
+
+    #[tokio::test]
+    async fn stdio_only_shot_continues_past_five_tool_rounds() {
+        let base = spawn_chat_mock(Some(7), false).await;
+        let (script, _pid) = write_stdio_mock(false);
+        let settings = shot_settings(base, vec![stdio_server("stdio1", &script)]);
+        let result = run_shot(&settings, loop_request(), |_| {}, idle_receiver())
+            .await
+            .expect("shot");
+        assert_eq!(result.tool_rounds, 7);
+        assert_eq!(result.content, "最終回答");
+    }
+
+    #[tokio::test]
+    async fn cancel_stops_a_hanging_stdio_child() {
+        let base = spawn_chat_mock(None, false).await;
+        let (script, pid_file) = write_stdio_mock(true);
+        let settings = shot_settings(base, vec![stdio_server("stdio1", &script)]);
+        let shot_id = format!("cancel-{}", uuid::Uuid::new_v4());
+        let mut request = loop_request();
+        request.shot_id = shot_id.clone();
+        let cancel = begin_shot(&shot_id);
+        let handle =
+            tokio::spawn(async move { run_shot(&settings, request, |_| {}, cancel).await });
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pid = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                if let Ok(pid) = text.trim().parse::<u32>() {
+                    break pid;
+                }
+            }
+            if std::time::Instant::now() > deadline {
+                panic!("stdio mock did not start");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert!(pid_alive(pid), "mock process should be running");
+        cancel_shot(&shot_id);
+        let err = handle.await.expect("join").expect_err("cancelled");
+        end_shot(&shot_id);
+        assert_eq!(err, SHOT_CANCELLED);
+        let gone_by = std::time::Instant::now() + Duration::from_secs(2);
+        while pid_alive(pid) {
+            if std::time::Instant::now() > gone_by {
+                panic!("stdio child {pid} is still running after cancel");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_stops_a_hanging_chat_request() {
+        let base = spawn_chat_mock(None, true).await;
+        let settings = shot_settings(base, Vec::new());
+        let shot_id = format!("chat-{}", uuid::Uuid::new_v4());
+        let mut request = loop_request();
+        request.shot_id = shot_id.clone();
+        let cancel = begin_shot(&shot_id);
+        let handle =
+            tokio::spawn(async move { run_shot(&settings, request, |_| {}, cancel).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        cancel_shot(&shot_id);
+        let err = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("cancel should finish")
+            .expect("join")
+            .expect_err("cancelled");
+        end_shot(&shot_id);
+        assert_eq!(err, SHOT_CANCELLED);
     }
 }

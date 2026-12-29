@@ -149,7 +149,7 @@ fn check_coverage_anchors() -> Result<(), String> {
     )?;
     require(
         &shot,
-        "client.call_tool(&tool.name, args).await",
+        "client.call_tool(&tool.name, args)",
         "run_shot calls the matched tool's original name",
     )?;
     require(&settings, "pub struct McpServer {", "settings.rs McpServer")?;

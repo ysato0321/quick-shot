@@ -53,6 +53,8 @@ export type ShotRequest = {
   prompt: string;
   attachments: AttachmentPayload[];
   model: string;
+  /** 実行中ショットをキャンセルするための ID。送信のたびに新しくする。 */
+  shotId: string;
 };
 
 export type ShotResult = {
@@ -84,7 +86,12 @@ export type ResultCard = {
   toolTrace: string[];
   request: ShotRequest;
   createdAt: string;
+  /** いま走っている実行の ID。再試行のたびに作り直す。 */
+  shotId: string;
 };
+
+/** キャンセルしたショットの文言。Rust の SHOT_CANCELLED と同じ。 */
+export const SHOT_CANCELLED = "ショットをキャンセルしました";
 
 export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;

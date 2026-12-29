@@ -12,6 +12,7 @@ import {
   type ShotEvent,
   type ShotRequest,
   type ShotResult,
+  SHOT_CANCELLED,
 } from "./types";
 
 export function isTauri(): boolean {
@@ -68,6 +69,17 @@ export async function listMcpTools(server: McpServer): Promise<McpToolPermission
     return invoke<McpToolPermission[]>("list_mcp_tools", { server });
   }
   throw new Error("MCP のツール一覧はデスクトップ版で取得できます。");
+}
+
+const browserShots = new Map<string, AbortController>();
+
+export async function cancelShot(shotId: string): Promise<void> {
+  if (!shotId) return;
+  if (isTauri()) {
+    await invoke("cancel_shot", { shotId });
+    return;
+  }
+  browserShots.get(shotId)?.abort();
 }
 
 export async function runShot(
@@ -138,22 +150,44 @@ async function runShotInBrowser(
 
   // Cloudflare 経由の API では応答完了まで100秒で切れることがある。
   // stream: true を付けるとデータが流れ続けるため、タイムアウトを回避できる。
-  const response = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: true,
-    }),
-  });
+  const controller = new AbortController();
+  if (request.shotId) browserShots.set(request.shotId, controller);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (request.shotId) browserShots.delete(request.shotId);
+    if (controller.signal.aborted) throw new Error(SHOT_CANCELLED);
+    throw err;
+  }
   if (response.url) assertBrowserEndpoint(response.url);
   if (!response.ok) {
+    if (request.shotId) browserShots.delete(request.shotId);
     const body = await response.text();
     throw new Error(`API エラー ${response.status}\n${body}`);
   }
-  if (!response.body) throw new Error("ストリーミング応答がありません");
-  const message = await readStreamMessage(response.body, onEvent);
+  if (!response.body) {
+    if (request.shotId) browserShots.delete(request.shotId);
+    throw new Error("ストリーミング応答がありません");
+  }
+  let message;
+  try {
+    message = await readStreamMessage(response.body, onEvent);
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error(SHOT_CANCELLED);
+    throw err;
+  } finally {
+    if (request.shotId) browserShots.delete(request.shotId);
+  }
   const content = message.content;
   return {
     content: typeof content === "string" ? content : JSON.stringify(content ?? ""),

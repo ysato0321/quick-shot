@@ -256,6 +256,12 @@ try {
     await button("保存").click();
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
     assert.deepEqual(saved.mcpServers.at(-1).args, ["-y", "@mcp/server", "/tmp"]);
+    assert.equal(
+      await page.getByText("ツール呼び出しは最大5ラウンドまで自動処理し、最終テキスト応答だけを結果に表示します。").count(),
+      0,
+      "設定画面にラウンド上限の説明が残っています",
+    );
+    await page.screenshot({ path: join(shots, "mcp-settings.png"), fullPage: true });
     await page.locator(".back-link").click();
   });
 
@@ -404,6 +410,31 @@ try {
     assert.equal(sentMessages.length, before + 1);
     assert.deepEqual(sentMessages.at(-1), skillOnly);
     assert.equal(await prompt.inputValue(), "");
+  });
+
+  await step("実行中のショットをキャンセルできる", async () => {
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.__cancelFetch = true;
+      window.fetch = async (input, init) => {
+        if (window.__cancelFetch && String(input).endsWith("/chat/completions") && init?.body) {
+          const body = JSON.parse(String(init.body));
+          init.body = JSON.stringify({ ...body, reasoning: true, reasoningDelay: 4000 });
+        }
+        return original(input, init);
+      };
+    });
+    await prompt.fill("CANCEL-MARKER");
+    await prompt.press("Enter");
+    const cancelCard = cards.filter({ hasText: "CANCEL-MARKER" }).first();
+    await cancelCard.getByRole("button", { name: "キャンセル", exact: true }).waitFor();
+    await page.screenshot({ path: join(shots, "shot-running-cancel.png"), fullPage: true });
+    await cancelCard.getByRole("button", { name: "キャンセル", exact: true }).click();
+    await cancelCard.getByText("ショットをキャンセルしました").waitFor();
+    assert.equal(await cancelCard.locator(".pill.run").count(), 0, "キャンセル後も実行中のままです");
+    await page.evaluate(() => {
+      window.__cancelFetch = false;
+    });
   });
 
   current = "ブラウザのエラー";
