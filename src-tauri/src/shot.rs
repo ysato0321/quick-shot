@@ -1,7 +1,8 @@
-use crate::endpoint_url::{check_endpoint_url, http_client};
+use crate::endpoint_url::{check_endpoint_url, http_client_no_total_timeout};
 use crate::mcp::{allocate_openai_tool_name, tool_is_allowed, tools_to_openai, McpClient, McpTool};
 use crate::settings::{Settings, Skill};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,9 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 /// `MAX_FILE_BYTES` を標準 base64（パディング付き）にしたときの最大文字数。
 const MAX_IMAGE_BASE64_CHARS: usize = (MAX_FILE_BYTES as usize).div_ceil(3) * 4;
+/// ストリーミング応答で、この時間データが1行も来ないと失敗にする。
+/// 合計時間の上限は設けないので、遅いモデルでも流れ続けていれば完了まで待つ。
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,7 +125,9 @@ pub async fn run_shot(settings: &Settings, request: ShotRequest) -> Result<ShotR
         }
     }
 
-    let http = http_client(Duration::from_secs(180))?;
+    // ストリーミング応答はデータが流れ続けている限り完了を待つ。
+    // 合計時間の上限を設けると、大きなモデルの遅い応答で切れるため設けない。
+    let http = http_client_no_total_timeout()?;
 
     let openai_tools = tools_to_openai(&tools);
     let mut tool_rounds = 0usize;
@@ -358,6 +364,132 @@ fn extract_text(message: &Value) -> String {
     }
 }
 
+/// SSE の行1件から JSON データを取り出す。`[DONE]` とコメント行は None。
+fn sse_data_line(line: &str) -> Option<String> {
+    let trimmed = line.strip_prefix("data:")?.trim();
+    if trimmed.is_empty() || trimmed == "[DONE]" {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// ストリーミング応答のチャンクから、ツール呼び出しを含む完成メッセージを組み立てる。
+/// `finish_reason` は最後の非空の値を使い、無ければ None のままにする。
+fn assemble_stream_message(chunks: &[Value]) -> Value {
+    let mut role = "assistant".to_string();
+    let mut content = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    let mut finish_reason: Option<String> = None;
+
+    for chunk in chunks {
+        let Some(choice) = chunk.pointer("/choices/0") else {
+            continue;
+        };
+        if let Some(value) = choice
+            .get("delta")
+            .and_then(|d| d.get("role"))
+            .and_then(|v| v.as_str())
+        {
+            role = value.to_string();
+        }
+        if let Some(value) = choice
+            .get("delta")
+            .and_then(|d| d.get("content"))
+            .and_then(|v| v.as_str())
+        {
+            content.push_str(value);
+        }
+        if let Some(calls) = choice
+            .get("delta")
+            .and_then(|d| d.get("tool_calls"))
+            .and_then(|v| v.as_array())
+        {
+            for call in calls {
+                let index = call.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                while tool_calls.len() <= index {
+                    tool_calls.push(json!({
+                        "id": "",
+                        "type": "function",
+                        "function": { "name": "", "arguments": "" },
+                    }));
+                }
+                let slot = &mut tool_calls[index];
+                if let Some(id) = call.get("id").and_then(|v| v.as_str()) {
+                    if !id.is_empty() {
+                        slot["id"] = json!(id);
+                    }
+                }
+                if let Some(kind) = call.get("type").and_then(|v| v.as_str()) {
+                    slot["type"] = json!(kind);
+                }
+                if let Some(function) = call.get("function") {
+                    if let Some(name) = function.get("name").and_then(|v| v.as_str()) {
+                        slot["function"]["name"] = json!(name);
+                    }
+                    if let Some(args) = function.get("arguments").and_then(|v| v.as_str()) {
+                        slot["function"]["arguments"] = json!(format!(
+                            "{}{}",
+                            slot["function"]["arguments"].as_str().unwrap_or(""),
+                            args
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(value) = choice.get("finish_reason").and_then(|v| v.as_str()) {
+            finish_reason = Some(value.to_string());
+        }
+    }
+
+    let mut message = json!({ "role": role, "content": content });
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = Value::Array(tool_calls);
+    }
+    if let Some(reason) = finish_reason {
+        message["finish_reason"] = json!(reason);
+    }
+    message
+}
+
+/// SSE の応答を1行ずつ読んで、完了メッセージを組み立てる。
+/// 行が来ないまま止まったときはアイドルタイムアウトで失敗にする。
+async fn read_stream_message<S, E>(mut stream: S, idle_timeout: Duration) -> Result<Value, String>
+where
+    S: Stream<Item = Result<Vec<u8>, E>> + Unpin,
+    E: std::fmt::Display,
+{
+    let mut buffer = String::new();
+    let mut chunks: Vec<Value> = Vec::new();
+
+    loop {
+        let chunk = match tokio::time::timeout(idle_timeout, stream.next()).await {
+            Ok(Some(Ok(bytes))) => bytes,
+            Ok(Some(Err(err))) => return Err(format!("ストリーミング応答を読めません: {err}")),
+            Ok(None) => break,
+            Err(_) => {
+                return Err(format!(
+                    "応答が {idle_timeout:?} 以上続きませんでした。接続は維持されていますが、サーバーからデータが来ていません"
+                ))
+            }
+        };
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(newline) = buffer.find('\n') {
+            let line = buffer[..newline].trim_end_matches('\r').to_string();
+            buffer.drain(..newline + 1);
+            if let Some(data) = sse_data_line(&line) {
+                let value: Value = serde_json::from_str(&data)
+                    .map_err(|e| format!("ストリーミング応答の JSON が不正です: {e}\n{data}"))?;
+                chunks.push(value);
+            }
+        }
+    }
+
+    if chunks.is_empty() {
+        return Err("ストリーミング応答が空でした".into());
+    }
+    Ok(assemble_stream_message(&chunks))
+}
+
 async fn call_chat(
     http: &reqwest::Client,
     settings: &Settings,
@@ -365,7 +497,11 @@ async fn call_chat(
 ) -> Result<Value, String> {
     let url = chat_url(&settings.base_url);
     check_endpoint_url(&url)?;
-    let mut req = http.post(&url).json(body);
+    // Cloudflare 経由の API では、応答完了まで100秒で切れることがある。
+    // stream: true を付けるとデータが流れ続けるため、タイムアウトを回避できる。
+    let mut body = body.clone();
+    body["stream"] = json!(true);
+    let mut req = http.post(&url).json(&body);
     if !settings.api_key.trim().is_empty() {
         req = req.bearer_auth(settings.api_key.trim());
     }
@@ -375,14 +511,29 @@ async fn call_chat(
         .map_err(|e| format!("API に接続できません: {e}"))?;
     check_endpoint_url(response.url().as_str())?;
     let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| format!("API 応答を読めません: {e}"))?;
     if !status.is_success() {
+        let text = response.text().await.unwrap_or_else(|_| String::new());
         return Err(format!("API エラー {status}\n{text}"));
     }
-    serde_json::from_str(&text).map_err(|e| format!("API 応答の JSON が不正です: {e}\n{text}"))
+    let mut message = read_stream_message(
+        response
+            .bytes_stream()
+            .map(|item| item.map(|bytes| bytes.to_vec())),
+        STREAM_IDLE_TIMEOUT,
+    )
+    .await?;
+    if message
+        .get("tool_calls")
+        .and_then(|v| v.as_array())
+        .map(|calls| calls.is_empty())
+        .unwrap_or(true)
+    {
+        // 空のツール呼び出し配列は残さないと、一部の API が受理しない
+        message
+            .as_object_mut()
+            .map(|object| object.remove("tool_calls"));
+    }
+    Ok(message)
 }
 
 fn chat_url(base: &str) -> String {
@@ -505,6 +656,66 @@ mod tests {
             .collect();
         assert_eq!(10 * MAX_FILE_BYTES, MAX_TOTAL_ATTACHMENT_BYTES);
         assert!(validate_attachments(&files).is_ok());
+    }
+
+    #[test]
+    fn sse_data_lines_are_parsed_and_done_is_skipped() {
+        assert_eq!(
+            sse_data_line("data: {\"a\":1}").as_deref(),
+            Some("{\"a\":1}")
+        );
+        assert_eq!(sse_data_line("data:[DONE]"), None);
+        assert_eq!(sse_data_line("data:"), None);
+        assert_eq!(sse_data_line(": keep-alive"), None);
+        assert_eq!(sse_data_line("event: ping"), None);
+    }
+
+    #[test]
+    fn stream_chunks_assemble_into_a_complete_message() {
+        let chunks = vec![
+            json!({"choices":[{"delta":{"role":"assistant","content":"你好"}}]}),
+            json!({"choices":[{"delta":{"content":"、世界"}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"ci"}}]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\": \"東京\"}"}}]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ];
+        let message = assemble_stream_message(&chunks);
+        assert_eq!(message["role"], "assistant");
+        assert_eq!(message["content"], "你好、世界");
+        assert_eq!(message["tool_calls"][0]["id"], "call_1");
+        assert_eq!(message["tool_calls"][0]["function"]["name"], "get_weather");
+        assert_eq!(
+            message["tool_calls"][0]["function"]["arguments"],
+            "{\"city\": \"東京\"}"
+        );
+        assert_eq!(message["finish_reason"], "tool_calls");
+    }
+
+    #[tokio::test]
+    async fn stream_message_reads_sse_until_done() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"あ\"}}]}\n\n\
+                    data: {\"choices\":[{\"delta\":{\"content\":\"い\"},\"finish_reason\":\"stop\"}]}\n\n\
+                    data: [DONE]\n\n";
+        let stream =
+            futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
+        let message = read_stream_message(stream, Duration::from_secs(5))
+            .await
+            .expect("stream");
+        assert_eq!(message["content"], "あい");
+        assert_eq!(message["finish_reason"], "stop");
+    }
+
+    #[tokio::test]
+    async fn stream_message_fails_when_no_line_arrives() {
+        // データが1つも来ないまま流れ続ける。アイドルタイムアウトで失敗する
+        let stream = futures_util::stream::pending::<Result<Vec<u8>, std::io::Error>>();
+        let err = read_stream_message(stream, Duration::from_millis(50))
+            .await
+            .expect_err("idle timeout");
+        assert!(
+            err.contains("データが来ていません"),
+            "unexpected error: {err}"
+        );
     }
 
     const SKILL: &str = "---\nname: daily\n---\n\n今日の予定をまとめてください。";

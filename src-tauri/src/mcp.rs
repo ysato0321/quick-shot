@@ -117,7 +117,7 @@ impl McpClient {
             json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": { "name": "QuickShot", "version": "2.6.2" }
+                "clientInfo": { "name": "QuickShot", "version": "2.7.0" }
             }),
         )
         .await?;

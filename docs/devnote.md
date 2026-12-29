@@ -67,6 +67,12 @@ OAuth のブラウザ起動には `open` クレートを使います。`tauri-pl
 
 この組み立ては、デスクトップ版の `src-tauri/src/shot.rs` の `build_messages` と、ブラウザプレビューの `src/lib/shot-messages.ts` の `buildMessages` にあります。変えるときは両方を揃えます。
 
+## ストリーミング応答
+
+チャット応答は `stream: true` で送ります。Cloudflare 経由の API では応答完了まで100秒で切れて `error code: 524` になるため、データが流れ続けている限り完了まで待つためです。デスクトップ版は `src-tauri/src/shot.rs` の `read_stream_message` が SSE を1行ずつ読んで `assemble_stream_message` で完成メッセージへ組み立て、ブラウザプレビューは `src/lib/backend.ts` の同じ処理を行います。変えるときは両方を揃えます。
+
+合計時間の上限は設けません。クライアントは `http_client_no_total_timeout` を使い、代わりに行が来ないまま止まったときのアイドルタイムアウト（`STREAM_IDLE_TIMEOUT`、120秒）で止めます。ストリーミングの応答では `tool_calls` の引数もチャンクごとに分割して届くので、`index` で束ねてからモデルへ戻します。`scripts/mock-openai.mjs` も `stream: true` のとき SSE で返します。
+
 空の入力でも送れるので、送信キーの長押しによるキーリピートは `event.repeat` で無視しています。無視しないと、送信後に空になった入力欄から続けて送られます。「ペーストして送信」は、クリップボードが空で添付も無いときは送りません（#31）。
 
 メイン画面で選んだモデルは、送信リクエストの `model` で渡し、保存済みのスキル設定より優先します。設定の保存は完了を待たずに進み、`run_shot` は保存済みの設定を読み直すので、リクエストで渡さないと選ぶ前のモデルが使われることがあります（#33）。

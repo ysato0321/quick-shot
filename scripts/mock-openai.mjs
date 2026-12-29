@@ -37,13 +37,32 @@ const server = http.createServer(async (req, res) => {
           ? last.content.find((part) => part.type === "text")?.text ?? ""
           : "";
     const systemText = typeof system?.content === "string" ? system.content : "";
+    const text = `## モック応答\n\nモデル: \`${body.model}\`\n\nシステム:\n\n${systemText}\n\n受け取った内容:\n\n${userText}`;
+    if (body.stream) {
+      // SSE で分割して流す。デスクトップ版とブラウザプレビューのストリーム処理を確かめる
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      const send = (delta, finish = null) =>
+        res.write(
+          `data: ${JSON.stringify({ id: "mock-1", choices: [{ delta, finish_reason: finish }] })}\n\n`,
+        );
+      send({ role: "assistant" });
+      for (const piece of text.match(/[\s\S]{1,24}/g) ?? []) send({ content: piece });
+      send({}, "stop");
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
     const payload = {
       id: "mock-1",
       choices: [
         {
           message: {
             role: "assistant",
-            content: `## モック応答\n\nモデル: \`${body.model}\`\n\nシステム:\n\n${systemText}\n\n受け取った内容:\n\n${userText}`,
+            content: text,
           },
         },
       ],
