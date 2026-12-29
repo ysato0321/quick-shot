@@ -69,9 +69,11 @@ OAuth のブラウザ起動には `open` クレートを使います。`tauri-pl
 
 ## ストリーミング応答
 
-チャット応答は `stream: true` で送ります。Cloudflare 経由の API では応答完了まで100秒で切れて `error code: 524` になるため、データが流れ続けている限り完了まで待つためです。デスクトップ版は `src-tauri/src/shot.rs` の `read_stream_message` が SSE を1行ずつ読んで `assemble_stream_message` で完成メッセージへ組み立て、ブラウザプレビューは `src/lib/backend.ts` の同じ処理を行います。変えるときは両方を揃えます。
+チャット応答は `stream: true` で送ります。Cloudflare 経由の API では応答完了まで100秒で切れて `error code: 524` になるため、データが流れ続けている限り完了まで待つためです。デスクトップ版は `src-tauri/src/shot.rs` の `read_response_message` / `assemble_response_message`、ブラウザプレビューは `src/lib/stream-response.ts` が同じ処理を行います。変えるときは両方を揃えます。
 
-合計時間の上限は設けません。クライアントは `http_client_no_total_timeout` を使い、代わりに行が来ないまま止まったときのアイドルタイムアウト（`STREAM_IDLE_TIMEOUT`、120秒）で止めます。ストリーミングの応答では `tool_calls` の引数もチャンクごとに分割して届くので、`index` で束ねてからモデルへ戻します。`scripts/mock-openai.mjs` も `stream: true` のとき SSE で返します。
+一部の API（muse-glimmer 系など）は `stream: true` を付けても SSE の `data:` を付けず、`choices` も包まないで `{"content":"...","finish_reason":"stop","role":"assistant"}` のような生 JSON を1行で返します。そのため `data:` の有無と `choices` の有無の両方を受け付け、どちらでも `/choices/0/message` の形へ揃えてから既存の処理へ渡します。空の `content` もエラーにせず空の応答として扱います。途中の `{"error": ...}` フレームは無視し、後続の回答があれば採用します。
+
+合計時間の上限は設けません。クライアントは `http_client_no_total_timeout` を使い、代わりに行が来ないまま止まったときのアイドルタイムアウト（`STREAM_IDLE_TIMEOUT`、120秒）で止めます。ストリーミングの応答では `tool_calls` の引数もチャンクごとに分割して届くので、`index` で束ねてからモデルへ戻します。`scripts/mock-openai.mjs` は `stream: true` のとき SSE、`rawStream: true` のとき生 JSON を返します。
 
 空の入力でも送れるので、送信キーの長押しによるキーリピートは `event.repeat` で無視しています。無視しないと、送信後に空になった入力欄から続けて送られます。「ペーストして送信」は、クリップボードが空で添付も無いときは送りません（#31）。
 

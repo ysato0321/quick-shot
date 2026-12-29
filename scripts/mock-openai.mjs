@@ -38,6 +38,19 @@ const server = http.createServer(async (req, res) => {
           : "";
     const systemText = typeof system?.content === "string" ? system.content : "";
     const text = `## モック応答\n\nモデル: \`${body.model}\`\n\nシステム:\n\n${systemText}\n\n受け取った内容:\n\n${userText}`;
+    // 画面確認で data: を付けない生 JSON の応答も切り替えられるようにする
+    if (body.rawStream) {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(
+        `${JSON.stringify({ content: text, finish_reason: "stop", role: "assistant" })}\n`,
+      );
+      res.end();
+      return;
+    }
     if (body.stream) {
       // SSE で分割して流す。デスクトップ版とブラウザプレビューのストリーム処理を確かめる
       res.writeHead(200, {

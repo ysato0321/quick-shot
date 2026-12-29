@@ -364,102 +364,132 @@ fn extract_text(message: &Value) -> String {
     }
 }
 
-/// SSE の行1件から JSON データを取り出す。`[DONE]` とコメント行は None。
-fn sse_data_line(line: &str) -> Option<String> {
-    let trimmed = line.strip_prefix("data:")?.trim();
-    if trimmed.is_empty() || trimmed == "[DONE]" {
+/// SSE の行から JSON ペイロードを取り出す。
+/// `data:` 付きの行はその中身、`data:` が無い行は行全体（生 JSON を返す API 向け）を対象にする。
+/// `[DONE]`、SSE フィールド、コメント行は None。
+fn stream_data_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with(':') || trimmed == "[DONE]" {
         return None;
     }
-    Some(trimmed.to_string())
+    if let Some(data) = trimmed.strip_prefix("data:") {
+        let data = data.trim();
+        return if data.is_empty() || data == "[DONE]" {
+            None
+        } else {
+            Some(data.to_string())
+        };
+    }
+    // 生 JSON の行は { か [ で始まる。event: などの SSE フィールドは無視する
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
-/// ストリーミング応答のチャンクから、ツール呼び出しを含む完成メッセージを組み立てる。
-/// `finish_reason` は最後の非空の値を使い、無ければ None のままにする。
-fn assemble_stream_message(chunks: &[Value]) -> Value {
-    let mut role = "assistant".to_string();
-    let mut content = String::new();
-    let mut tool_calls: Vec<Value> = Vec::new();
-    let mut finish_reason: Option<String> = None;
-
-    for chunk in chunks {
-        let Some(choice) = chunk.pointer("/choices/0") else {
-            continue;
-        };
-        if let Some(value) = choice
+/// 1つのレスポンス断片（ストリームのチャンク、または非ストリームの Choice）から
+/// 完成メッセージへ必要な値を取り出す。
+fn append_choice_message(message: &mut Value, choice: &Value) {
+    let content_field = if choice.get("delta").is_some() || choice.get("message").is_some() {
+        choice
             .get("delta")
-            .and_then(|d| d.get("role"))
-            .and_then(|v| v.as_str())
-        {
-            role = value.to_string();
+            .or_else(|| choice.get("message"))
+            .unwrap_or(&Value::Null)
+    } else {
+        // 生 JSON のメッセージは choice 自身が content / role を持つ
+        choice
+    };
+    if let Some(role) = content_field.get("role").and_then(|v| v.as_str()) {
+        message["role"] = json!(role);
+    }
+    if let Some(content) = content_field.get("content") {
+        match content {
+            Value::String(piece) => {
+                let current = message["content"].as_str().unwrap_or("");
+                message["content"] = json!(format!("{current}{piece}"));
+            }
+            // 非ストリーム応答の content は文字列配列や null のことがある
+            other if !other.is_null() && message["content"].as_str().unwrap_or("").is_empty() => {
+                message["content"] = other.clone();
+            }
+            _ => {}
         }
-        if let Some(value) = choice
-            .get("delta")
-            .and_then(|d| d.get("content"))
-            .and_then(|v| v.as_str())
-        {
-            content.push_str(value);
-        }
-        if let Some(calls) = choice
-            .get("delta")
-            .and_then(|d| d.get("tool_calls"))
+    }
+    if let Some(calls) = content_field.get("tool_calls").and_then(|v| v.as_array()) {
+        let existing = message
+            .get("tool_calls")
             .and_then(|v| v.as_array())
-        {
-            for call in calls {
-                let index = call.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                while tool_calls.len() <= index {
-                    tool_calls.push(json!({
-                        "id": "",
-                        "type": "function",
-                        "function": { "name": "", "arguments": "" },
-                    }));
+            .cloned()
+            .unwrap_or_default();
+        let mut tool_calls = existing;
+        for call in calls {
+            let index = call.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            while tool_calls.len() <= index {
+                tool_calls.push(json!({
+                    "id": "",
+                    "type": "function",
+                    "function": { "name": "", "arguments": "" },
+                }));
+            }
+            let slot = &mut tool_calls[index];
+            if let Some(id) = call.get("id").and_then(|v| v.as_str()) {
+                if !id.is_empty() {
+                    slot["id"] = json!(id);
                 }
-                let slot = &mut tool_calls[index];
-                if let Some(id) = call.get("id").and_then(|v| v.as_str()) {
-                    if !id.is_empty() {
-                        slot["id"] = json!(id);
-                    }
+            }
+            if let Some(kind) = call.get("type").and_then(|v| v.as_str()) {
+                slot["type"] = json!(kind);
+            }
+            if let Some(function) = call.get("function") {
+                if let Some(name) = function.get("name").and_then(|v| v.as_str()) {
+                    slot["function"]["name"] = json!(name);
                 }
-                if let Some(kind) = call.get("type").and_then(|v| v.as_str()) {
-                    slot["type"] = json!(kind);
-                }
-                if let Some(function) = call.get("function") {
-                    if let Some(name) = function.get("name").and_then(|v| v.as_str()) {
-                        slot["function"]["name"] = json!(name);
-                    }
-                    if let Some(args) = function.get("arguments").and_then(|v| v.as_str()) {
-                        slot["function"]["arguments"] = json!(format!(
-                            "{}{}",
-                            slot["function"]["arguments"].as_str().unwrap_or(""),
-                            args
-                        ));
-                    }
+                if let Some(args) = function.get("arguments").and_then(|v| v.as_str()) {
+                    slot["function"]["arguments"] = json!(format!(
+                        "{}{}",
+                        slot["function"]["arguments"].as_str().unwrap_or(""),
+                        args
+                    ));
                 }
             }
         }
-        if let Some(value) = choice.get("finish_reason").and_then(|v| v.as_str()) {
-            finish_reason = Some(value.to_string());
-        }
-    }
-
-    let mut message = json!({ "role": role, "content": content });
-    if !tool_calls.is_empty() {
         message["tool_calls"] = Value::Array(tool_calls);
     }
-    if let Some(reason) = finish_reason {
+    if let Some(reason) = choice.get("finish_reason").and_then(|v| v.as_str()) {
         message["finish_reason"] = json!(reason);
+    }
+}
+
+/// 応答の断片から、ツール呼び出しを含む完成メッセージを組み立てる。
+/// `choices` が無いメッセージ形式（生 JSON）も受け付ける。
+fn assemble_response_message(chunks: &[Value]) -> Value {
+    let mut message = json!({ "role": "assistant", "content": "" });
+    for chunk in chunks {
+        let choice = if chunk.get("choices").is_some() {
+            chunk.pointer("/choices/0")
+        } else if chunk.get("error").is_some() {
+            // エラーフレーム（{"error": ...}）は回答ではない
+            continue;
+        } else {
+            Some(chunk)
+        };
+        let Some(choice) = choice else { continue };
+        append_choice_message(&mut message, choice);
     }
     message
 }
 
-/// SSE の応答を1行ずつ読んで、完了メッセージを組み立てる。
+/// ストリーミング（SSE）または非ストリームの応答を1行ずつ読んで、完了メッセージを組み立てる。
 /// 行が来ないまま止まったときはアイドルタイムアウトで失敗にする。
-async fn read_stream_message<S, E>(mut stream: S, idle_timeout: Duration) -> Result<Value, String>
+async fn read_response_message<S, E>(mut stream: S, idle_timeout: Duration) -> Result<Value, String>
 where
     S: Stream<Item = Result<Vec<u8>, E>> + Unpin,
     E: std::fmt::Display,
 {
     let mut buffer = String::new();
     let mut chunks: Vec<Value> = Vec::new();
+    let mut saw_error_frame = false;
 
     loop {
         let chunk = match tokio::time::timeout(idle_timeout, stream.next()).await {
@@ -476,18 +506,34 @@ where
         while let Some(newline) = buffer.find('\n') {
             let line = buffer[..newline].trim_end_matches('\r').to_string();
             buffer.drain(..newline + 1);
-            if let Some(data) = sse_data_line(&line) {
+            if let Some(data) = stream_data_line(&line) {
                 let value: Value = serde_json::from_str(&data)
-                    .map_err(|e| format!("ストリーミング応答の JSON が不正です: {e}\n{data}"))?;
+                    .map_err(|e| format!("応答の JSON が不正です: {e}\n{data}"))?;
+                if let Some(error) = value.get("error").and_then(|err| err.as_str()) {
+                    saw_error_frame = true;
+                    // 途中のエラー通知は捨て、後続の回答があればそれを使う
+                    eprintln!("API のストリームでエラー通知: {error}");
+                    continue;
+                }
                 chunks.push(value);
             }
         }
     }
 
+    if let Some(remainder) = stream_data_line(&buffer) {
+        let value: Value = serde_json::from_str(&remainder)
+            .map_err(|e| format!("応答の JSON が不正です: {e}\n{remainder}"))?;
+        if value.get("error").is_none() {
+            chunks.push(value);
+        }
+    }
     if chunks.is_empty() {
+        if saw_error_frame {
+            return Err("API のストリームでエラーが返りました".into());
+        }
         return Err("ストリーミング応答が空でした".into());
     }
-    Ok(assemble_stream_message(&chunks))
+    Ok(assemble_response_message(&chunks))
 }
 
 async fn call_chat(
@@ -515,7 +561,7 @@ async fn call_chat(
         let text = response.text().await.unwrap_or_else(|_| String::new());
         return Err(format!("API エラー {status}\n{text}"));
     }
-    let mut message = read_stream_message(
+    let mut message = read_response_message(
         response
             .bytes_stream()
             .map(|item| item.map(|bytes| bytes.to_vec())),
@@ -533,7 +579,7 @@ async fn call_chat(
             .as_object_mut()
             .map(|object| object.remove("tool_calls"));
     }
-    Ok(message)
+    Ok(json!({ "choices": [{ "message": message }] }))
 }
 
 fn chat_url(base: &str) -> String {
@@ -661,13 +707,21 @@ mod tests {
     #[test]
     fn sse_data_lines_are_parsed_and_done_is_skipped() {
         assert_eq!(
-            sse_data_line("data: {\"a\":1}").as_deref(),
+            stream_data_line("data: {\"a\":1}").as_deref(),
             Some("{\"a\":1}")
         );
-        assert_eq!(sse_data_line("data:[DONE]"), None);
-        assert_eq!(sse_data_line("data:"), None);
-        assert_eq!(sse_data_line(": keep-alive"), None);
-        assert_eq!(sse_data_line("event: ping"), None);
+        assert_eq!(stream_data_line("data:[DONE]"), None);
+        assert_eq!(stream_data_line("data:"), None);
+        assert_eq!(stream_data_line(": keep-alive"), None);
+        assert_eq!(stream_data_line("event: ping"), None);
+        // data: を付けずに JSON をそのまま1行で返す API にも対応する
+        assert_eq!(
+            stream_data_line(
+                "{\"content\":\"回答\",\"finish_reason\":\"stop\",\"role\":\"assistant\"}"
+            )
+            .as_deref(),
+            Some("{\"content\":\"回答\",\"finish_reason\":\"stop\",\"role\":\"assistant\"}")
+        );
     }
 
     #[test]
@@ -679,7 +733,7 @@ mod tests {
             json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ty\": \"東京\"}"}}]}}]}),
             json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
         ];
-        let message = assemble_stream_message(&chunks);
+        let message = assemble_response_message(&chunks);
         assert_eq!(message["role"], "assistant");
         assert_eq!(message["content"], "你好、世界");
         assert_eq!(message["tool_calls"][0]["id"], "call_1");
@@ -691,14 +745,35 @@ mod tests {
         assert_eq!(message["finish_reason"], "tool_calls");
     }
 
+    #[test]
+    fn raw_message_json_without_choices_becomes_a_message() {
+        // `stream: true` を付けても choices を包まないで message を直接返す API がある
+        let chunks = vec![json!({
+            "content": "\n\n回答本文",
+            "finish_reason": "stop",
+            "role": "assistant"
+        })];
+        let message = assemble_response_message(&chunks);
+        assert_eq!(message["content"], "\n\n回答本文");
+        assert_eq!(extract_text(&message), "\n\n回答本文");
+    }
+
+    #[test]
+    fn empty_content_message_is_preserved() {
+        // 空の回答でもエラーにせず、空文字列の応答として扱う
+        let chunks = vec![json!({"content": "", "role": "assistant"})];
+        let message = assemble_response_message(&chunks);
+        assert_eq!(extract_text(&message), "");
+    }
+
     #[tokio::test]
-    async fn stream_message_reads_sse_until_done() {
+    async fn response_message_reads_sse_until_done() {
         let body = "data: {\"choices\":[{\"delta\":{\"content\":\"あ\"}}]}\n\n\
                     data: {\"choices\":[{\"delta\":{\"content\":\"い\"},\"finish_reason\":\"stop\"}]}\n\n\
                     data: [DONE]\n\n";
         let stream =
             futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
-        let message = read_stream_message(stream, Duration::from_secs(5))
+        let message = read_response_message(stream, Duration::from_secs(5))
             .await
             .expect("stream");
         assert_eq!(message["content"], "あい");
@@ -706,10 +781,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_message_fails_when_no_line_arrives() {
+    async fn response_message_reads_raw_json_lines() {
+        // data: プレフィックスなしで JSON を返す例（muse-glimmer 系の応答形式）
+        let body = "{\"content\":\"\\n\\nこの画像、女体描写が最高に凝縮されてるね。\",\"finish_reason\":\"stop\",\"role\":\"assistant\"}\n";
+        let stream =
+            futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
+        let message = read_response_message(stream, Duration::from_secs(5))
+            .await
+            .expect("raw json");
+        assert_eq!(
+            message["content"],
+            "\n\nこの画像、女体描写が最高に凝縮されてるね。"
+        );
+        assert_eq!(message["role"], "assistant");
+        assert_eq!(message["finish_reason"], "stop");
+    }
+
+    #[tokio::test]
+    async fn response_message_skips_error_frames() {
+        let body = "data: {\"error\":\"stream interrupted\"}\n\n\
+                    data: {\"choices\":[{\"delta\":{\"content\":\"続き\"}}]}\n\n";
+        let stream =
+            futures_util::stream::iter(vec![Ok::<_, std::io::Error>(body.as_bytes().to_vec())]);
+        let message = read_response_message(stream, Duration::from_secs(5))
+            .await
+            .expect("skip error frame");
+        assert_eq!(message["content"], "続き");
+    }
+
+    #[tokio::test]
+    async fn response_message_fails_when_no_line_arrives() {
         // データが1つも来ないまま流れ続ける。アイドルタイムアウトで失敗する
         let stream = futures_util::stream::pending::<Result<Vec<u8>, std::io::Error>>();
-        let err = read_stream_message(stream, Duration::from_millis(50))
+        let err = read_response_message(stream, Duration::from_millis(50))
             .await
             .expect_err("idle timeout");
         assert!(

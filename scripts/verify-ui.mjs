@@ -276,6 +276,31 @@ try {
     await page.locator(".back-link").click();
   });
 
+  await step("data: の無い生 JSON 応答でもエラーにならず表示される", async () => {
+    // 一部の API は stream: true を付けても choices を包まない JSON を1行で返す
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.__rawStreamFetch = false;
+      window.fetch = async (input, init) => {
+        if (window.__rawStreamFetch && String(input).endsWith("/chat/completions") && init?.body) {
+          const body = JSON.parse(String(init.body));
+          init.body = JSON.stringify({ ...body, rawStream: true });
+        }
+        return original(input, init);
+      };
+    });
+    await page.evaluate(() => {
+      window.__rawStreamFetch = true;
+    });
+    await prompt.fill("RAW-JSON-MARKER");
+    await prompt.press("Enter");
+    const rawCard = cards.filter({ hasText: "RAW-JSON-MARKER" }).first();
+    await rawCard.getByText("完了").waitFor();
+    assert.equal(await rawCard.locator(".error-box").count(), 0);
+    assert.ok((await rawCard.innerText()).includes("モック応答"));
+    assert.equal(await page.locator("article.card.error").count(), 0);
+  });
+
   await step("API が落ちているとエラーになり、復旧後に再試行できる", async () => {
     await stop(mock);
     await prompt.fill("RETRY-MARKER");
