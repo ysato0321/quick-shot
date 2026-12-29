@@ -350,7 +350,9 @@ export default function App() {
         if (event.type !== "reasoning" || !event.text) return;
         const text = event.text;
         setCards((current) =>
-          current.map((card) => (card.id === id ? { ...card, thinking: card.thinking + text } : card)),
+          current.map((card) =>
+            card.id === id && card.status === "running" ? { ...card, thinking: card.thinking + text } : card,
+          ),
         );
       });
       setCards((current) =>
