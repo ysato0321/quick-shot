@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { validateAttachments } from "./attachmentLimits";
 import { endpointUrlError } from "./endpoint-url";
 import { buildMessages } from "./shot-messages";
+import { readStreamMessage } from "./stream-response.ts";
 import { loadBrowserSettings, saveBrowserSettings } from "./secretStorage";
 import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
 import {
@@ -150,78 +151,4 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
       ? ["ブラウザプレビューでは MCP は実行されません。デスクトップ版で動作します。"]
       : [],
   };
-}
-
-type StreamChunk = {
-  choices?: Array<{
-    delta?: {
-      role?: string;
-      content?: string;
-      tool_calls?: Array<{
-        index?: number;
-        id?: string;
-        type?: string;
-        function?: { name?: string; arguments?: string };
-      }>;
-    };
-    finish_reason?: string | null;
-  }>;
-};
-
-type AssembledMessage = {
-  role: string;
-  content: string;
-  toolCalls: Array<{ id: string; name: string; arguments: string }>;
-};
-
-/** SSE の応答を1行ずつ読んで、完成メッセージを組み立てる。デスクトップ版の Rust 側と揃える。 */
-async function readStreamMessage(body: ReadableStream<Uint8Array>): Promise<AssembledMessage> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const chunks: StreamChunk[] = [];
-
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newline: number;
-    while ((newline = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, newline).replace(/\r$/, "");
-      buffer = buffer.slice(newline + 1);
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
-      chunks.push(JSON.parse(data) as StreamChunk);
-    }
-  }
-
-  if (chunks.length === 0) throw new Error("ストリーミング応答が空でした");
-  return assembleStreamMessage(chunks);
-}
-
-function assembleStreamMessage(chunks: StreamChunk[]): AssembledMessage {
-  let role = "assistant";
-  let content = "";
-  const toolCalls: AssembledMessage["toolCalls"] = [];
-
-  for (const chunk of chunks) {
-    const choice = chunk.choices?.[0];
-    if (!choice) continue;
-    const delta = choice.delta;
-    if (delta?.role) role = delta.role;
-    if (delta?.content) content += delta.content;
-    for (const call of delta?.tool_calls ?? []) {
-      const index = call.index ?? 0;
-      while (toolCalls.length <= index) {
-        toolCalls.push({ id: "", name: "", arguments: "" });
-      }
-      const slot = toolCalls[index];
-      if (call.id) slot.id = call.id;
-      if (call.function?.name) slot.name = call.function.name;
-      if (call.function?.arguments) slot.arguments += call.function.arguments;
-    }
-  }
-
-  return { role, content, toolCalls };
 }
