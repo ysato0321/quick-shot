@@ -133,6 +133,8 @@ macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bu
 
 `npm test` が実行するのは `src/lib/*.test.ts` だけです。ほかの場所に置いたテストは実行されません。`scripts/` の `.mjs` のテストも `src/lib/` に置いています。テストファイルも `tsc --noEmit` の対象です（#40）。
 
+過去に起きた不具合のうち、再発しうるものは `src/lib/regression-guards.test.ts` で見ています。バージョンの6か所の一致、`npm test` の対象漏れ、CI の必須ジョブ名と `Tag release` の待ち、Windows ジョブの `shell: bash`、Release のキャッシュ禁止、Action の SHA 固定、stdio 引数欄が入力中の文字列を残すこと、画面確認が保存済み Base URL を直接見ること、アドホック署名へ戻していないことです。stdio の引数は、`scripts/verify-ui.mjs` でも1文字ずつ打って確かめます。
+
 検査を足したり直したりしたときは、対象をわざと壊した状態で失敗することを確かめ、その変更を戻します（#7、#27、#28）。
 
 ## CI とワークフロー
