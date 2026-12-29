@@ -123,23 +123,25 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (settings.apiKey.trim()) headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
 
+  // Cloudflare 経由の API では応答完了まで100秒で切れることがある。
+  // stream: true を付けるとデータが流れ続けるため、タイムアウトを回避できる。
   const response = await fetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify({
       model,
       messages,
+      stream: true,
     }),
   });
   if (response.url) assertBrowserEndpoint(response.url);
-  const body = await response.text();
   if (!response.ok) {
+    const body = await response.text();
     throw new Error(`API エラー ${response.status}\n${body}`);
   }
-  const json = JSON.parse(body) as {
-    choices?: Array<{ message?: { content?: unknown } }>;
-  };
-  const content = json.choices?.[0]?.message?.content;
+  if (!response.body) throw new Error("ストリーミング応答がありません");
+  const message = await readStreamMessage(response.body);
+  const content = message.content;
   return {
     content: typeof content === "string" ? content : JSON.stringify(content ?? ""),
     model,
@@ -148,4 +150,78 @@ async function runShotInBrowser(request: ShotRequest, settings: Settings): Promi
       ? ["ブラウザプレビューでは MCP は実行されません。デスクトップ版で動作します。"]
       : [],
   };
+}
+
+type StreamChunk = {
+  choices?: Array<{
+    delta?: {
+      role?: string;
+      content?: string;
+      tool_calls?: Array<{
+        index?: number;
+        id?: string;
+        type?: string;
+        function?: { name?: string; arguments?: string };
+      }>;
+    };
+    finish_reason?: string | null;
+  }>;
+};
+
+type AssembledMessage = {
+  role: string;
+  content: string;
+  toolCalls: Array<{ id: string; name: string; arguments: string }>;
+};
+
+/** SSE の応答を1行ずつ読んで、完成メッセージを組み立てる。デスクトップ版の Rust 側と揃える。 */
+async function readStreamMessage(body: ReadableStream<Uint8Array>): Promise<AssembledMessage> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const chunks: StreamChunk[] = [];
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline: number;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).replace(/\r$/, "");
+      buffer = buffer.slice(newline + 1);
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      chunks.push(JSON.parse(data) as StreamChunk);
+    }
+  }
+
+  if (chunks.length === 0) throw new Error("ストリーミング応答が空でした");
+  return assembleStreamMessage(chunks);
+}
+
+function assembleStreamMessage(chunks: StreamChunk[]): AssembledMessage {
+  let role = "assistant";
+  let content = "";
+  const toolCalls: AssembledMessage["toolCalls"] = [];
+
+  for (const chunk of chunks) {
+    const choice = chunk.choices?.[0];
+    if (!choice) continue;
+    const delta = choice.delta;
+    if (delta?.role) role = delta.role;
+    if (delta?.content) content += delta.content;
+    for (const call of delta?.tool_calls ?? []) {
+      const index = call.index ?? 0;
+      while (toolCalls.length <= index) {
+        toolCalls.push({ id: "", name: "", arguments: "" });
+      }
+      const slot = toolCalls[index];
+      if (call.id) slot.id = call.id;
+      if (call.function?.name) slot.name = call.function.name;
+      if (call.function?.arguments) slot.arguments += call.function.arguments;
+    }
+  }
+
+  return { role, content, toolCalls };
 }

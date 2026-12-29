@@ -32,8 +32,22 @@ fn is_loopback_host(host: Option<&str>) -> bool {
 }
 
 pub fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(timeout)
+    build_client(Some(timeout))
+}
+
+/// 合計時間の上限を設けないクライアント。ストリーミング応答のように、
+/// データが流れ続けている限り完了まで待ってよいリクエスト向け。
+/// 待機中の切断は呼び出し側のアイドルタイムアウトで止める。
+pub fn http_client_no_total_timeout() -> Result<reqwest::Client, String> {
+    build_client(None)
+}
+
+fn build_client(timeout: Option<Duration>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    builder
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= MAX_REDIRECTS {
                 return attempt.error("リダイレクトが多すぎます");
