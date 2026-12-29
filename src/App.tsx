@@ -13,7 +13,7 @@ import {
   IconSettings,
 } from "./icons";
 import { filesToAttachments } from "./lib/attachments";
-import { isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
+import { cancelShot, isTauri, listMcpTools, listModels, loadSettings, runShot, saveSettings } from "./lib/backend";
 import { validateAttachments } from "./lib/attachmentLimits";
 import { droppedPathAttachments, droppedPaths } from "./lib/drag-drop-paths";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
@@ -296,11 +296,13 @@ export default function App() {
         skill.id === selectedSkill.id ? { ...skill, model } : skill,
       ),
     };
+    const shotId = newId();
     const request = {
       skillId: selectedSkill.id,
       prompt: nextPrompt,
       attachments: nextAttachments,
       model,
+      shotId,
     };
     const inputError = shotInputError(selectedSkill.content, request);
     if (inputError) {
@@ -326,12 +328,17 @@ export default function App() {
       toolTrace: [],
       request,
       createdAt: new Date().toISOString(),
+      shotId,
     };
     setCards((current) => [card, ...current]);
     setPrompt("");
     setAttachments([]);
     setAttachError("");
-    await executeCard(card.id, request, selectedSkill.name, nextSettings);
+    await executeCard(card.id, request, selectedSkill.name, nextSettings, shotId);
+  }
+
+  function cancelCard(shotId: string) {
+    void cancelShot(shotId);
   }
 
   async function executeCard(
@@ -339,14 +346,18 @@ export default function App() {
     request: ResultCard["request"],
     skillName: string,
     requestSettings: Settings = settings,
+    shotId = newId(),
   ) {
+    const runRequest = { ...request, shotId };
     setCards((current) =>
       current.map((card) =>
-        card.id === id ? { ...card, status: "running", error: "", skillName, thinking: "" } : card,
+        card.id === id
+          ? { ...card, status: "running", error: "", skillName, thinking: "", shotId, request: runRequest }
+          : card,
       ),
     );
     try {
-      const result = await runShot(request, requestSettings, (event) => {
+      const result = await runShot(runRequest, requestSettings, (event) => {
         if (event.type !== "reasoning" || !event.text) return;
         const text = event.text;
         setCards((current) =>
@@ -696,13 +707,15 @@ export default function App() {
                   <div className="empty-cards">まだ実行結果はありません。同時に複数送れます。</div>
                 ) : (
                   <div className="cards">
-                    {doneCards[0] && <ResultCardView card={doneCards[0]} featured onRetry={executeCard} />}
+                    {doneCards[0] && (
+                      <ResultCardView card={doneCards[0]} featured onRetry={executeCard} onCancel={cancelCard} />
+                    )}
                     <div className="card-grid">
                       {otherCards.map((card) => (
-                        <ResultCardView key={card.id} card={card} onRetry={executeCard} />
+                        <ResultCardView key={card.id} card={card} onRetry={executeCard} onCancel={cancelCard} />
                       ))}
                       {doneCards.slice(1).map((card) => (
-                        <ResultCardView key={card.id} card={card} onRetry={executeCard} />
+                        <ResultCardView key={card.id} card={card} onRetry={executeCard} onCancel={cancelCard} />
                       ))}
                     </div>
                   </div>
@@ -720,6 +733,7 @@ function ResultCardView({
   card,
   featured,
   onRetry,
+  onCancel,
 }: {
   card: ResultCard;
   featured?: boolean;
@@ -729,6 +743,7 @@ function ResultCardView({
     skillName: string,
     settings?: Settings,
   ) => Promise<void>;
+  onCancel: (shotId: string) => void;
 }) {
   return (
     <article className={`card ${card.status}${featured ? " featured" : ""}`}>
@@ -755,9 +770,14 @@ function ResultCardView({
             </>
           )}
           {card.status === "running" && (
-            <span className="pill run">
-              <IconClock size={12} /> 実行中
-            </span>
+            <>
+              <span className="pill run">
+                <IconClock size={12} /> 実行中
+              </span>
+              <button type="button" className="ghost" onClick={() => onCancel(card.shotId)}>
+                キャンセル
+              </button>
+            </>
           )}
           {card.status === "error" && (
             <>

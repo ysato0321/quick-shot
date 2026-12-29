@@ -87,13 +87,13 @@ Assumptions:
 
 ## What this does not cover
 
-- Whether `run_shot` stops after `MAX_TOOL_ROUNDS` (5)
+- Whether `run_shot` stops after five tool rounds when an HTTP MCP is enabled, or continues when every enabled MCP is stdio
 - MCP stdio or HTTP transport, timeouts, or JSON-RPC ids
 - Whether an OpenAI-compatible API rejects duplicate function names before any tool runs
 - Settings file durability, attachment limits, or concurrent `addFiles`
 - Browser preview (`src/lib/backend.ts`), which does not call MCP tools
 
-A close second target is the 5-round tool loop in `run_shot`.
+A close second target is the tool-round loop in `run_shot`.
 
 ## Update the verification after an intended change
 

@@ -38,12 +38,26 @@ async fn run_shot(
     on_event: Channel<ShotEvent>,
 ) -> Result<ShotResult, String> {
     let settings = settings::load(&app)?;
-    shot::run_shot(&settings, request, |text| {
-        let _ = on_event.send(ShotEvent::Reasoning {
-            text: text.to_string(),
-        });
-    })
-    .await
+    let shot_id = request.shot_id.clone();
+    let cancel = shot::begin_shot(&shot_id);
+    let result = shot::run_shot(
+        &settings,
+        request,
+        |text| {
+            let _ = on_event.send(ShotEvent::Reasoning {
+                text: text.to_string(),
+            });
+        },
+        cancel,
+    )
+    .await;
+    shot::end_shot(&shot_id);
+    result
+}
+
+#[tauri::command]
+fn cancel_shot(shot_id: String) {
+    shot::cancel_shot(&shot_id);
 }
 
 #[tauri::command]
@@ -91,6 +105,7 @@ pub fn run() {
             load_settings,
             save_settings,
             run_shot,
+            cancel_shot,
             list_models,
             list_mcp_tools,
             mcp_oauth_status,

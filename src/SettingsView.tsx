@@ -599,10 +599,6 @@ export default function SettingsView({
                     </ul>
                   )}
                 </div>
-                <p className="note">
-                  <IconInfo size={14} />
-                  ツール呼び出しは最大5ラウンドまで自動処理し、最終テキスト応答だけを結果に表示します。
-                </p>
                 <footer className="editor-foot">
                   <button
                     type="button"
