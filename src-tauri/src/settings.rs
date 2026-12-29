@@ -118,7 +118,7 @@ pub fn default_reasoning_effort() -> String {
 }
 
 pub fn is_reasoning_effort(value: &str) -> bool {
-    matches!(value, "none" | "low" | "medium" | "high" | "xhigh")
+    matches!(value, "none" | "low" | "medium" | "high" | "xhigh" | "max")
 }
 
 fn normalize_tool_permissions(tools: &mut Vec<McpToolPermission>) {
@@ -330,6 +330,34 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.default_reasoning_effort, "medium");
         assert_eq!(settings.skills[0].reasoning_effort, "");
+    }
+
+    #[test]
+    fn keeps_max_reasoning_effort_for_default_and_skill() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+              "apiKey": "",
+              "baseUrl": "https://api.openai.com/v1",
+              "defaultModel": "gpt-4o-mini",
+              "defaultReasoningEffort": "max",
+              "sendKey": "enter",
+              "theme": "system",
+              "fontSize": 15,
+              "skills": [{
+                "id": "s1",
+                "name": "skill",
+                "description": "",
+                "model": "",
+                "reasoningEffort": "max",
+                "content": "body"
+              }],
+              "mcpServers": []
+            }"#,
+        )
+        .unwrap();
+        settings.normalize();
+        assert_eq!(settings.default_reasoning_effort, "max");
+        assert_eq!(settings.skills[0].reasoning_effort, "max");
     }
 
     #[test]
