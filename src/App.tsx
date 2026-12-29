@@ -18,7 +18,7 @@ import { validateAttachments } from "./lib/attachmentLimits";
 import { droppedPathAttachments, droppedPaths } from "./lib/drag-drop-paths";
 import { canFetchMcpTools, mergeListedTools } from "./lib/mcp-tools";
 import { settingsEndpointError } from "./lib/endpoint-url";
-import { modelSelectOptions, resolveTheme } from "./lib/settings";
+import { modelSelectOptions, resolveReasoningEffort, resolveTheme } from "./lib/settings";
 import { isSkillOnly, shotInputError } from "./lib/shot-messages";
 import {
   defaultSettings,
@@ -241,6 +241,7 @@ export default function App() {
   const runningCount = cards.filter((card) => card.status === "running").length;
   const model = selectedModel ?? (selectedSkill?.model || settings.defaultModel);
   const modelOptions = modelSelectOptions(settings.availableModels, model);
+  const reasoningEffort = resolveReasoningEffort(settings, selectedSkill);
 
   async function persist(next: Settings): Promise<boolean> {
     const urlError = settingsEndpointError(next);
@@ -302,6 +303,7 @@ export default function App() {
       prompt: nextPrompt,
       attachments: nextAttachments,
       model,
+      reasoningEffort,
       shotId,
     };
     const inputError = shotInputError(selectedSkill.content, request);

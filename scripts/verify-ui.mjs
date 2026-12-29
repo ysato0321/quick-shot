@@ -114,9 +114,12 @@ try {
   const prompt = page.getByPlaceholder("入力して Enter で送信");
   const cards = page.locator("article.card");
   const sentMessages = [];
+  const sentBodies = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/chat/completions")) {
-      sentMessages.push(request.postDataJSON().messages);
+      const body = request.postDataJSON();
+      sentMessages.push(body.messages);
+      sentBodies.push(body);
     }
   });
   const skillOnly = [{ role: "user", content: "SKILL-BODY-MARKER" }];
@@ -160,7 +163,14 @@ try {
     await page.getByTestId("fetch-models").click();
     await sees("接続済み");
     await page.getByTestId("default-model").selectOption("gpt-4.1-mini");
+    await page.getByTestId("default-reasoning-effort").selectOption("high");
     await button("変更を保存").click();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.equal(saved.defaultReasoningEffort, "high");
+    await page.screenshot({ path: join(shots, "api-reasoning-effort.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: join(shots, "api-reasoning-effort-dark.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "light" });
     await button("ワークスペースに戻る").click();
   });
 
@@ -184,9 +194,10 @@ try {
     await card.getByText("完了").waitFor();
     await card.getByRole("heading", { name: "モック応答" }).waitFor();
     const text = await card.innerText();
-    for (const expected of ["PROMPT-MARKER", "SKILL-BODY-MARKER", "gpt-4.1-mini"]) {
+    for (const expected of ["PROMPT-MARKER", "SKILL-BODY-MARKER", "gpt-4.1-mini", "high"]) {
       assert.ok(text.includes(expected), `応答に ${expected} がありません`);
     }
+    assert.equal(sentBodies.at(-1).reasoning_effort, "high");
     assert.equal(text.includes("name: verify-skill"), false, "SKILL.md の前付けが送られています");
     assert.equal(await prompt.inputValue(), "");
     assert.deepEqual(sentMessages.at(-1), [
@@ -364,6 +375,26 @@ try {
     assert.equal(await page.locator("article.card.error").count(), 0);
   });
 
+  await step("スキルの思考 effort は既定より優先して送られる", async () => {
+    await button("設定").click();
+    await button("スキル").click();
+    await page.getByTestId("skill-reasoning-effort").selectOption("low");
+    await page.screenshot({ path: join(shots, "skill-reasoning-effort.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.screenshot({ path: join(shots, "skill-reasoning-effort-dark.png"), fullPage: true });
+    await page.emulateMedia({ colorScheme: "light" });
+    await button("保存").click();
+    await button("ワークスペースに戻る").click();
+    await prompt.fill("EFFORT-SKILL-MARKER");
+    await prompt.press("Enter");
+    const card = cards.filter({ hasText: "EFFORT-SKILL-MARKER" }).first();
+    await card.getByText("完了").waitFor();
+    assert.equal(sentBodies.at(-1).reasoning_effort, "low");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.equal(saved.skills[0].reasoningEffort, "low");
+    assert.equal(saved.defaultReasoningEffort, "high");
+  });
+
   await step("再読み込みしても設定が残り、API キーは localStorage に無い", async () => {
     // 起動時に平文のキーを掃除する処理があるので、再読み込みの前にも見る
     const localStorageText = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
@@ -371,6 +402,9 @@ try {
     await page.reload();
     await page.locator(".skill-list").getByText("verify-skill").waitFor();
     assert.equal(await page.getByLabel("使用モデル").inputValue(), "gpt-4.1-mini");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("quick-shot-settings") ?? "{}"));
+    assert.equal(saved.defaultReasoningEffort, "high");
+    assert.equal(saved.skills[0].reasoningEffort, "low");
     const local = await localStorageText();
     assert.ok(local.includes("verify-skill"));
     assert.equal(local.includes(FAKE_KEY), false, "API キーが localStorage に保存されています");

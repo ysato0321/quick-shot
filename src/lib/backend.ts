@@ -4,7 +4,13 @@ import { endpointUrlError } from "./endpoint-url";
 import { buildMessages } from "./shot-messages";
 import { readStreamMessage } from "./stream-response";
 import { loadBrowserSettings, saveBrowserSettings } from "./secretStorage";
-import { modelsUrl, normalizeSettings, parseModelsPayload } from "./settings";
+import {
+  isUnsupportedReasoningEffortError,
+  modelsUrl,
+  normalizeSettings,
+  parseModelsPayload,
+  resolveReasoningEffort,
+} from "./settings";
 import {
   type McpServer,
   type McpToolPermission,
@@ -101,6 +107,20 @@ function assertBrowserEndpoint(url: string): void {
   if (error) throw new Error(error);
 }
 
+async function postChat(
+  url: string,
+  headers: Record<string, string>,
+  payload: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
 async function listModelsInBrowser(baseUrl: string, apiKey: string): Promise<string[]> {
   if (!baseUrl.trim()) throw new Error("Base URL が空です");
   assertBrowserEndpoint(baseUrl);
@@ -139,6 +159,7 @@ async function runShotInBrowser(
   if (!settings.baseUrl.trim()) throw new Error("Base URL が空です");
   assertBrowserEndpoint(settings.baseUrl);
   if (!model) throw new Error("モデルが指定されていません");
+  const reasoningEffort = resolveReasoningEffort(settings, skill, request.reasoningEffort);
 
   const messages = buildMessages(skill.content, request);
 
@@ -152,18 +173,29 @@ async function runShotInBrowser(
   // stream: true を付けるとデータが流れ続けるため、タイムアウトを回避できる。
   const controller = new AbortController();
   if (request.shotId) browserShots.set(request.shotId, controller);
+  const payload = {
+    model,
+    messages,
+    stream: true,
+    reasoning_effort: reasoningEffort,
+  };
   let response: Response;
   try {
-    response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model,
-        messages,
-        stream: true,
-      }),
-      signal: controller.signal,
-    });
+    response = await postChat(url, headers, payload, controller.signal);
+    if (!response.ok) {
+      const body = await response.text();
+      if (isUnsupportedReasoningEffortError(response.status, body)) {
+        const withoutEffort = {
+          model: payload.model,
+          messages: payload.messages,
+          stream: payload.stream,
+        };
+        response = await postChat(url, headers, withoutEffort, controller.signal);
+      } else {
+        if (request.shotId) browserShots.delete(request.shotId);
+        throw new Error(`API エラー ${response.status}\n${body}`);
+      }
+    }
   } catch (err) {
     if (request.shotId) browserShots.delete(request.shotId);
     if (controller.signal.aborted) throw new Error(SHOT_CANCELLED);
