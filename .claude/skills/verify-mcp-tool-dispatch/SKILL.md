@@ -25,7 +25,7 @@ Skip the rerun when none of those files or functions changed.
 
 ## Coverage
 
-Last confirmed to describe the code at commit `d43507b8142e7e52d9e5820ba3fe171c0adbca09a6980d77a3635971d010e44c`.
+Last confirmed to describe the code at commit `703af731e68ec0bfd0c7f1b19977a10c3f938b92d76f0cdb42d7be5e881e6e16`.
 
 | Check | Files and functions |
 | --- | --- |
