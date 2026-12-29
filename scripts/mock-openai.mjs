@@ -63,6 +63,13 @@ const server = http.createServer(async (req, res) => {
           `data: ${JSON.stringify({ id: "mock-1", choices: [{ delta, finish_reason: finish }] })}\n\n`,
         );
       send({ role: "assistant" });
+      // 画面確認で、思考中の出力が最終応答と別に届く場合を再現する
+      if (body.reasoning) {
+        send({ reasoning_content: "THINK-PART-1 " });
+        send({ reasoning_content: "THINK-PART-2" });
+        const delay = Number(body.reasoningDelay || 0);
+        if (delay > 0) await new Promise((done) => setTimeout(done, delay));
+      }
       for (const piece of text.match(/[\s\S]{1,24}/g) ?? []) send({ content: piece });
       send({}, "stop");
       res.write("data: [DONE]\n\n");
