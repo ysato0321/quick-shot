@@ -10,4 +10,5 @@ test("the current version has release notes", () => {
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
   const notes = readFileSync(join(root, `docs/releases/v${version}.md`), "utf8");
   assert.notEqual(notes.trim(), "");
+  assert.doesNotMatch(notes, /TODO/, "リリースノートにひな形の TODO が残っています");
 });

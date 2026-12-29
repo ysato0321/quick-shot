@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "bump:bundle": "node scripts/bump-bundle-version.mjs",
+    "bump:version": "node scripts/bump-version.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "node --experimental-strip-types --test --test-reporter=spec src/lib/*.test.ts",

@@ -126,25 +126,36 @@ Playwright は開発依存として固定しています。手元に無いとき
 
 入力のたびに値を整形する欄は、1文字ずつ打って確かめます。`fill` や貼り付けでまとめて入れると、途中の空白が消える不具合を見逃します（#22）。
 
-## ビルド番号
+## バージョンとビルド番号
 
-macOS の `CFBundleVersion` は `src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置きます。アプリが変わる PR ごとに `npm run bump:bundle` を1回実行し、この値を 1 増やします。増えた値はバージョン変更と同じ PR でコミットします。`npm run build` と `npm run tauri build` は値を変えないので、配布物の番号はタグの時点の値と一致します。
+アプリのバージョンは `MAJOR.MINOR.PATCH` で、6ファイルに同じ値を書いています。macOS の `CFBundleVersion` は、`src-tauri/tauri.conf.json` の `bundle.macOS.bundleVersion` に整数の文字列で置く連番で、バージョンとは独立しています。
+
+`npm run bump:version -- <major|minor|patch>` は、6ファイルのバージョンと `bundleVersion` を進め、`docs/releases/v<バージョン>.md` のひな形を作ります。手元の値ではなく `origin/main` の値から数えるので、ほかの PR が先にマージされたときは、`git fetch origin` と取り込みのあとにもう一度実行すれば正しい値になります。番号が変わったときは、リリースノートも新しい番号のファイルへ移し、古い番号のファイルが `main` のものでなければ消します。
+
+CI の `Automated tests` ジョブは、PR ごとに `scripts/check-version-bump.mjs` を実行します。アプリが変わるのにバージョンが同じ、アプリが変わらないのに上がっている、`main` から1つ進んだ値でない、のどれかなら失敗します。アプリが変わるかどうかの判定は `scripts/app-version.mjs` にあります。
+
+- 対象は `src/`（テスト以外）、`src-tauri/`、`public/`、`index.html`、`vite.config.ts`、`tsconfig.json` と、`package.json`、`package-lock.json` のうち配布物に関わる部分です。
+- 検査にだけ使う依存（Playwright、TypeScript、`@types/`）は対象にしません。このような依存を足したときは `isCheckOnlyPackage` に加えます。
+- Release ワークフローとリリース用スクリプトだけの変更では、上げても上げなくても通ります。リリースし直して利用者に届ける必要があるときだけ上げます。
+- `src-tauri/` は中身を見分けないので、Rust のテストやコメントだけの変更でもバージョンを上げる必要があります。
+
+コミット後に手元で確かめるときは、`origin/main` を取り込んでから `node scripts/check-version-bump.mjs` を実行します。
 
 以前は `npm run build` のたびに `bundleVersion` を増やしていました。この方式では、CI や手元の確認のたびに値が進み、`tauri build` が `beforeBuildCommand` より前に設定を読むため、配布物の番号も安定しませんでした。ビルドの中でリポジトリのファイルを書き換えないようにします（#24、#27）。
-
-バージョンを上げるときに揃える6ファイルのうち、Release ワークフローが照合するのは `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` の3ファイルだけです。`package-lock.json` の2か所、`src-tauri/Cargo.lock`、`src-tauri/src/mcp.rs` の `clientInfo` は、古いバージョン番号をリポジトリ全体で検索して、残っていないことを確かめます（#12）。
 
 ## 自動検査
 
 検査は `scripts/check.sh` にまとめています。CI と、Claude Code の Stop フック（`.claude/hooks/stop-check.mjs`）が同じスクリプトを呼びます。Stop フックは、`main` から変更があるときだけ動きます。検査が失敗すると結果を Claude に戻して修正を続けさせ、3回戻しても通らなければ、その旨を表示して終了します。
 
-通常の PR と `main` の CI は GitHub-hosted の Linux で動きます。Windows と macOS での Stop フックの確認は、Actions の `Stop hook` ワークフローを手動実行します。Windows は GitHub-hosted の `windows-latest`、macOS はローカルの self-hosted ランナーを使います。Windows は Git for Windows の bash、macOS は標準の bash を使います。このワークフローでは、`scripts/check.sh` が失敗したときの差し戻しと、検査が通ったときの Stop フックの実行も確認します。
+通常の PR と `main` の CI は GitHub-hosted の Linux で動かし、Windows / macOS のジョブは足しません。Windows と macOS での Stop フックの確認は、Actions の `Stop hook` ワークフローを手動実行します。Windows は GitHub-hosted の `windows-latest`、macOS はローカルの self-hosted ランナーを使います。Windows は Git for Windows の bash、macOS は標準の bash を使います。このワークフローでは、`scripts/check.sh` が失敗したときの差し戻しと、検査が通ったときの Stop フックの実行も確認します。
 
 `.claude/settings.json` の deny ルールは、秘密ファイルの読み取りと、検査の仕組み自体の編集を止めます。CI が通った PR のマージはエージェントが行います。リリース用のタグは、`main` の CI が成功したあとに `Tag release` ジョブが付けます。CI が通らない PR のマージは、GitHub 側の `main` の保護で止めます。
 
 `npm test` が実行するのは `src/lib/*.test.ts` だけです。ほかの場所に置いたテストは実行されません。`scripts/` の `.mjs` のテストも `src/lib/` に置いています。テストファイルも `tsc --noEmit` の対象です（#40）。
 
 過去に起きた不具合のうち、再発しうるものは `src/lib/regression-guards.test.ts` で見ています。バージョンの6か所の一致、`npm test` の対象漏れ、CI の必須ジョブ名と `Tag release` の待ち、Windows ジョブの `shell: bash`、Release のキャッシュ禁止、Action の SHA 固定、stdio 引数欄が入力中の文字列を残すこと、画面確認が保存済み Base URL を直接見ること、アドホック署名へ戻していないことです。stdio の引数は、`scripts/verify-ui.mjs` でも1文字ずつ打って確かめます。
+
+エディタが `CARGO_TARGET_DIR` を一時ディレクトリに設定していることがあります。`scripts/check.sh` は自分で外しますが、`cargo` や `npm run tauri build` を直接実行するときは `env -u CARGO_TARGET_DIR` を付け、成果物を `src-tauri/target` に出します。
 
 検査を足したり直したりしたときは、対象をわざと壊した状態で失敗することを確かめ、その変更を戻します（#7、#27、#28）。
 
@@ -183,7 +194,7 @@ PR の CI は Linux だけなので、`#[cfg(target_os = "macos")]` や `#[cfg(t
 
 競合を解消したあとは、`git diff origin/main...HEAD` で PR 全体の差分を見直します。解消のときに古い内容を残すと、ほかの PR の変更を打ち消したままマージされます（#46、#47）。
 
-アプリを変える PR でバージョンを上げ忘れると、その変更はリリースされません。次にバージョンを上げる PR でまとめて公開されるので、そのリリースノートに含める必要があります（#31、#32）。
+アプリを変える PR でバージョンを上げ忘れると、その変更はリリースされません。以前、上げ忘れた変更を次の PR でまとめて公開したことがあるので、今は CI で止めています（#31、#32）。
 
 ## アプリ名と識別子
 
@@ -207,7 +218,7 @@ Release ワークフローでは、インストーラーを次のランナーで
 - Windows x64: GitHub-hosted の `windows-latest`
 - macOS Apple Silicon: ローカルの self-hosted ランナー（`[self-hosted, macOS, ARM64]`）
 
-Node.js 22 と Rust（stable）はワークフローの中で用意します。macOS は `aarch64-apple-darwin` 向けにビルドします。
+Node.js 22 と Rust（stable）はワークフローの中で用意します。macOS は `aarch64-apple-darwin` 向けにビルドし、Intel 向けは作りません。
 
 Release ワークフローでは npm と Rust のキャッシュを使いません。リリースはタグを ref にして動くので、保存したキャッシュは次のタグの実行から読めません。`actions/setup-node` は `package.json` の指定によって npm キャッシュを自動で有効にすることがあるので、`package-manager-cache: false` を明示しています（#32、#38）。
 
@@ -215,7 +226,7 @@ Release ワークフローでは npm と Rust のキャッシュを使いませ�
 
 ## リリースを公開する条件
 
-Release ワークフローは、先に下書きの Release を1つ作り、両 OS のジョブがそこへファイルを載せます。最後の `Publish release` ジョブが、全ファイルがあること、`latest.json` が両 OS の今のファイルを指していること、署名をアプリの公開鍵で検証できることを確かめてから公開します。どこかで失敗すると下書きのまま残り、利用者には見えません。直したあと、同じタグで Release ワークフローを手動実行してください。
+Release ワークフローは、先に下書きの Release を1つ作り、両 OS のジョブがそこへファイルを載せます。最後の `Publish release` ジョブが、全ファイルがあること、`latest.json` が両 OS の今のファイルを指していること、署名をアプリの公開鍵で検証できることを確かめてから公開します。どこかで失敗すると下書きのまま残り、利用者には見えません。直したあと、同じタグで Release ワークフローを手動実行してください。公開済みのタグは作り直せないので、公開後の修正は新しいバージョンで出します。
 
 配布するファイルの種類や名前を変えるときは、`scripts/release-draft.mjs` の一覧も変えます。
 
