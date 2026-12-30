@@ -131,6 +131,12 @@ test("npm test still collects every TypeScript test", () => {
   assert.deepEqual(misplaced, []);
 });
 
+test("dependency audits reject yanked packages and other warnings", () => {
+  const ci = read(".github/workflows/ci.yml");
+  assert.match(ci, /cargo audit --deny warnings --file src-tauri\/Cargo\.lock/);
+  assert.match(ci, /cargo audit --deny warnings --file verification\/mcp-tool-names\/Cargo\.lock/);
+});
+
 test("CI job names stay the required checks and Tag release waits for all of them", () => {
   const yaml = read(".github/workflows/ci.yml");
   for (const name of REQUIRED_CI_JOBS) {

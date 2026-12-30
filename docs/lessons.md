@@ -7,3 +7,4 @@
 ## 項目
 
 失敗が起きたら、1項目を1〜2行で足す。
+- Rust の yanked 警告は `cargo audit` だけで見逃しやすく、CI の監査に `--deny warnings` と回帰テストを足して防ぐ。

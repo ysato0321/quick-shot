@@ -173,7 +173,7 @@ CI では `rust-cache` で、Rust の依存のビルド結果、`cargo-audit` �
 
 Windows のランナーの既定のシェルは PowerShell です。bash の書き方をする `run` ステップには `shell: bash` を付けます。付け忘れると `$RUNNER_TEMP` が展開されず、別のパスを読みに行きます（#41）。
 
-`cargo audit` は `./scripts/check.sh` には入っていません。Rust の依存を足したり更新したりしたときは、`src-tauri/Cargo.lock` と `verification/mcp-tool-names/Cargo.lock` の両方を監査するか、CI の結果を確かめます（#21、#48）。
+`cargo audit` は `./scripts/check.sh` には入っていません。Rust の依存を足したり更新したりしたときは、`src-tauri/Cargo.lock` と `verification/mcp-tool-names/Cargo.lock` の両方を監査するか、CI の結果を確かめます（#21、#48）。CI の監査は `--deny warnings` を付けて、脆弱性だけでなく yanked パッケージなどの警告も失敗にしています。
 
 ## Linux の CI で確かめられないこと
 
