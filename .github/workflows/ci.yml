@@ -40,8 +40,8 @@ jobs:
 
       - name: Audit Cargo.lock files
         run: |
-          cargo audit --file src-tauri/Cargo.lock
-          cargo audit --file verification/mcp-tool-names/Cargo.lock
+          cargo audit --deny warnings --file src-tauri/Cargo.lock
+          cargo audit --deny warnings --file verification/mcp-tool-names/Cargo.lock
 
   rust:
     name: Rust checks
