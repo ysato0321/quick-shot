@@ -96,6 +96,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # PR のマージコミットと、その1つ目の親（main）を比べる
+          fetch-depth: 2
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -109,6 +112,10 @@ jobs:
 
       - name: Run frontend checks
         run: ./scripts/check.sh frontend
+
+      - name: Check version bump
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-version-bump.mjs HEAD^1
 
   ui:
     name: Browser UI verification
