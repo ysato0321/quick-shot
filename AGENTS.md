@@ -1,18 +1,19 @@
 # プロジェクト指示書
 
-QuickShot は Tauri 2 + React 19 / TypeScript のデスクトップアプリ（Windows / macOS）。フロントエンドは `src/`、Rust は `src-tauri/`。設計の理由と注意点は `docs/devnote.md` にある。触る範囲の節を先に読む。
+QuickShot は Tauri 2 + React 19 / TypeScript のデスクトップアプリ（Windows / macOS）。フロントエンドは `src/`、Rust は `src-tauri/`。設計の理由と注意点は `docs/devnote.md` にある。触る範囲の節を先に読む。失敗の短い記録は `docs/lessons.md` にある。当てはまる教訓を先に読む。
 
 ## 作業の流れ
 
 1. 最新の `origin/main` から作業ブランチを切る。
-2. 変更したら `./scripts/check.sh` を通す。warning もエラーと同じように直す。SKIP と出た検査は CI の結果で確かめる。
-3. 画面に関わる変更は `.claude/skills/verify/SKILL.md` の手順で、実際に操作して確かめる。
-4. アプリの中身が変わる PR では `npm run bump:version -- <major|minor|patch>` を1回実行し、作られた `docs/releases/v<バージョン>.md` を日本語で書く。
+2. 複数ファイルを変える作業、または仕様が曖昧な作業は、編集する前に計画を出して確認を取る。小さな単一範囲の修正は、この確認を待たなくてよい。
+3. 変更したら `./scripts/check.sh` を通す。warning もエラーと同じように直す。SKIP と出た検査は CI の結果で確かめる。
+4. 画面に関わる変更は `.claude/skills/verify/SKILL.md` の手順で、実際に操作して確かめる。
+5. アプリの中身が変わる PR では `npm run bump:version -- <major|minor|patch>` を1回実行し、作られた `docs/releases/v<バージョン>.md` を日本語で書く。
    - 上げる必要があるかは CI が判定する。文書、テスト、CI だけの PR では上げない。ほかの PR が先にマージされたら、`origin/main` を取り込んでもう一度実行する。
    - major は互換性を破る変更、minor は機能の追加・改善、patch は不具合の修正。
    - 互換性を破る変更は、PR の説明とリリースノートの先頭に「破壊的変更」として、使えなくなるものと利用者の対処を書く。
-5. `git fetch origin` で最新の `origin/main` を取り込み、検査を通してから PR を開く。マージ前にも同じことを確かめる。説明は日本語で書く。
-6. 必須の CI が通り、未対応のレビュー指摘が無ければ、エージェントがマージしてよい。
+6. `git fetch origin` で最新の `origin/main` を取り込み、検査を通してから PR を開く。マージ前にも同じことを確かめる。説明は日本語で書く。
+7. 必須の CI が通り、未対応のレビュー指摘が無ければ、エージェントがマージしてよい。
 
 **バージョンを上げた PR は、マージすると利用者への公開まで自動で進む。** 公開してよい状態になるまでマージしない。マージ後は Release ワークフローの成功を確かめて報告する。タグの push と下書き Release の公開は手で行わない。失敗したら `docs/devnote.md` の「リリースを公開する条件」を読む。
 
@@ -20,8 +21,11 @@ QuickShot は Tauri 2 + React 19 / TypeScript のデスクトップアプリ（W
 
 原因と、どの工程なら先に見つけられたかを PR に書く。再発しうるものは、できるだけ早い工程の自動検査を足し、修正前に失敗して修正後に通ることを確かめる。検査にできないときは理由を残す。
 
+失敗は `docs/lessons.md` に1〜2行で残す。長い説明は `docs/devnote.md` に書き、同じ内容を繰り返さない。
+
 ## 守ること
 
 - 検査を弱めて通さない。`scripts/check.sh`、`.claude/hooks/`、`.claude/settings.json` は編集せず、必要なら人間に頼む。検査は `src/lib/*.test.ts` か `scripts/verify-ui.mjs` に足す。
+- ロジックの新機能には、対応するテストを同じ変更に含める。画面だけの動作は、今までどおり `scripts/verify-ui.mjs` を操作して確かめる。`src/App.tsx` と `src/SettingsView.tsx` には自動テストが無い。画面だけの変更に、新しい単体テストは求めない。
 - 秘密鍵、証明書、API キー、パスワードをリポジトリに入れない。
 - 指示に無いデザインや方針を自分で決めたら、作業の最後に、その一覧と検討したほかの選択肢を日本語で出す。
