@@ -303,7 +303,7 @@ export default function SettingsView({
             <aside className="list-card">
               <div className="list-card-head">
                 <strong>登録済みスキル</strong>
-                <button type="button" className="primary compact" onClick={addSkill}>
+                <button type="button" className="ghost" onClick={addSkill}>
                   <IconPlus size={14} /> 追加
                 </button>
               </div>
@@ -453,7 +453,7 @@ export default function SettingsView({
             <aside className="list-card">
               <div className="list-card-head">
                 <strong>登録済みサーバー</strong>
-                <button type="button" className="primary compact" onClick={addMcp}>
+                <button type="button" className="ghost" onClick={addMcp}>
                   <IconPlus size={14} /> 追加
                 </button>
               </div>
@@ -852,7 +852,7 @@ export default function SettingsView({
                     更新を確認
                   </button>
                   {availableUpdate && (
-                    <button type="button" className="primary" onClick={onInstallUpdate} disabled={updateBusy}>
+                    <button type="button" className="ghost" onClick={onInstallUpdate} disabled={updateBusy}>
                       {availableUpdate.version} に更新
                     </button>
                   )}
